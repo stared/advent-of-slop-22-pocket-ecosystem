@@ -538,10 +538,17 @@ void main() {
   vec3 v = normalize(uCam - vP), n = normalize(vN);
   if (dot(n, v) < 0.0) n = -n;
   vec3 alb = mix(uTint, uTint2, vnoise(vP.xz * 40.0));
+  float gill = 1.0;
+  if (uGlow > 0.9) {
+    // A bonnet: dark in the middle, with the gills showing through as lines towards the rim.
+    float rim = smoothstep(0.93, 0.45, n.y), ray = 0.5 + 0.5 * cos(atan(n.z, n.x) * 26.0);
+    gill = 1.0 - 0.42 * ray * rim * smoothstep(0.75, 0.25, distance(uCam, vP));
+    alb = mix(alb * vec3(0.5, 0.38, 0.3), alb * 1.12, smoothstep(0.995, 0.8, n.y)) * mix(vec3(1.0), vec3(gill, gill * gill, gill * gill), 0.9);
+  }
   float li = mix(texture(tLight, vP.xz * 0.5 + 0.5).r, 1.0, 0.35);
   float through = (0.22 + 0.9 * pow(max(dot(-v, uSunDir), 0.0), 2.0)) * uLeaf;
   float wrap = clamp((dot(n, uSunDir) + 0.3) / 1.3, 0.0, 1.0);
-  o = vec4(alb * (uSunCol * li * (wrap + through) + ambient(n) * 0.8 + warmth(vP, n, 0.5)) + 0.05 * uSkyCol * pow(1.0 - max(dot(n, v), 0.0), 4.0) + uGlow * uNight * vec3(0.1, 0.42, 0.2) * (0.5 + 0.5 * pow(max(dot(n, v), 0.0), 2.0)), 1.0);
+  o = vec4(alb * (uSunCol * li * (wrap + through) + ambient(n) * 0.8 + warmth(vP, n, 0.5)) + 0.05 * uSkyCol * pow(1.0 - max(dot(n, v), 0.0), 4.0) + uGlow * uNight * gill * gill * vec3(0.1, 0.42, 0.2) * (0.5 + 0.5 * pow(max(dot(n, v), 0.0), 2.0)), 1.0);
 }
 `;
 
@@ -987,9 +994,11 @@ export class World {
     const caps: THREE.BufferGeometry[] = [];
     const stems: THREE.BufferGeometry[] = [];
     const cap = [[0.001, 1], [0.2, 0.985], [0.42, 0.92], [0.62, 0.8], [0.76, 0.62], [0.82, 0.44], [0.78, 0.43], [0.5, 0.6], [0.05, 0.75]].map(([x, y]) => new THREE.Vector2(x!, y!));
+    // Smooth curves through those points, except at the rim.
+    const dome = [...new THREE.SplineCurve(cap.slice(0, 6)).getPoints(18), ...cap.slice(6)];
     for (const [x, z, s] of MUSHROOMS) {
       const y = this.terrain.height(x, z) - 0.006;
-      caps.push(new THREE.LatheGeometry(cap, 18).scale(s * 0.62, s * 0.75, s * 0.62).translate(x, y + s * 1.05, z));
+      caps.push(new THREE.LatheGeometry(dome, 32).scale(s * 0.62, s * 0.75, s * 0.62).translate(x, y + s * 1.05, z));
       stems.push(new THREE.CylinderGeometry(s * 0.055, s * 0.08, s * 1.7, 7, 1, true).translate(x, y + s * 0.85, z));
     }
     add(mergeGeometries(caps)!, plainVertex, plantFragment, { uTint: color(0.42, 0.27, 0.16), uTint2: color(0.6, 0.45, 0.31), uGlow: { value: 1 }, uLeaf: { value: 0.8 } }, { side: THREE.DoubleSide });
