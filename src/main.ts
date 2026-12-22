@@ -37,7 +37,7 @@ const start = (): void => {
   const post = new Post(renderer, small ? 2 : 4);
   const panel = new Panel();
   const sound = new Sound();
-  const camera = new THREE.PerspectiveCamera(27, 1, 0.1, 60);
+  const camera = new THREE.PerspectiveCamera(27, 1, 0.03, 60);
 
   // View
   const view = { turn: 0.35, tilt: 0.52, far: 1.95, x: -0.08, z: 0.02 };
@@ -89,7 +89,7 @@ const start = (): void => {
   };
   const zoom = (factor: number, toward: THREE.Vector3 | null): void => {
     const before = goal.far;
-    goal.far = Math.min(2.9, Math.max(0.45, goal.far * factor));
+    goal.far = Math.min(2.9, Math.max(0.28, goal.far * factor));
     const k = 1 - goal.far / before;
     if (toward !== null && k > 0) {
       goal.x += (toward.x - goal.x) * k;

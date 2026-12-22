@@ -219,7 +219,11 @@ export class Snail {
           if (Math.hypot(a.x - this.x, a.z - this.z) < 0.4) this.want = Math.atan2(a.z - this.z, a.x - this.x);
         }
         const step = 0.0085 * dt;
-        const ahead = (turn: number): boolean => this.open(this.x + Math.cos(this.heading + turn) * 0.11, this.z + Math.sin(this.heading + turn) * 0.11);
+        // It goes around water, and around fruiting bodies.
+        const ahead = (turn: number): boolean => {
+          const [x, z] = [this.x + Math.cos(this.heading + turn) * 0.11, this.z + Math.sin(this.heading + turn) * 0.11];
+          return this.open(x, z) && !life.fruitings.some((f) => Math.hypot(f.x - x, f.z - z) < 0.09);
+        };
         if (!ahead(0)) this.want = this.heading + (ahead(0.9) ? 1.2 : ahead(-0.9) ? -1.2 : 2.4);
         this.heading += Math.max(-0.35, Math.min(0.35, Math.atan2(Math.sin(this.want - this.heading), Math.cos(this.want - this.heading)))) * dt * 0.8;
         const nx = this.x + Math.cos(this.heading) * step;

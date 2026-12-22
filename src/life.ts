@@ -253,6 +253,8 @@ export class Life {
     const kind = genus(a.tag);
     const heads: Fruiting['heads'] = [];
     const count = HEADS[kind]!;
+    // Not under the snail.
+    if (Math.hypot(x - this.sim.snail.x, z - this.sim.snail.y) < 0.19) return;
     for (let k = 0; heads.length < count && k < count * 6; k++) {
       const r = 0.058 * Math.sqrt(Math.random());
       const an = Math.random() * TAU;
