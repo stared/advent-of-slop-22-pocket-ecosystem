@@ -14,10 +14,11 @@ const params = new URLSearchParams(location.search);
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const small = Math.min(screen.width, screen.height) < 600 || matchMedia('(pointer: coarse)').matches;
 
-const fail = (): void => {
+const LOST = 'pocket-ecosystem-lost';
+const fail = (why = 'This needs WebGL 2 with float textures, which this browser does not offer. Try a recent Chrome, Firefox or Safari.'): void => {
   const note = document.createElement('p');
   note.className = 'failure';
-  note.textContent = 'This needs WebGL 2 with float textures, which this browser does not offer. Try a recent Chrome, Firefox or Safari.';
+  note.textContent = why;
   document.querySelector('#app')!.replaceChildren(note);
 };
 
@@ -54,7 +55,18 @@ const start = (): void => {
     world.shared.uScale!.value = (h * scale) / Math.tan((camera.fov * Math.PI) / 360) / 2;
   };
   // A lost context takes the whole patch with it, so begin again.
-  canvas.addEventListener('webglcontextlost', () => setTimeout(() => location.reload(), 1500));
+  // Losing it again within a minute means that it does not fit here, and trying on would never end.
+  canvas.addEventListener('webglcontextlost', () => {
+    let again = true;
+    try {
+      again = Date.now() - Number(sessionStorage.getItem(LOST) ?? 0) < 60_000;
+      sessionStorage.setItem(LOST, String(Date.now()));
+    } catch {
+      // Without storage there is no telling, so do not risk reloading for ever.
+    }
+    if (again) fail('The graphics memory ran out here. Closing other tabs, or a larger device, may help.');
+    else setTimeout(() => location.reload(), 1500);
+  });
   addEventListener('resize', resize);
   resize();
 
@@ -77,7 +89,7 @@ const start = (): void => {
   };
   let lastMove = 0;
   addEventListener('pointermove', () => (lastMove = clock));
-  addEventListener('keydown', () => (lastMove = clock));
+  for (const kind of ['keydown', 'pointerdown', 'pointerup']) addEventListener(kind, () => (lastMove = clock));
   const place = (e: PointerEvent): void => {
     pointer.set((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2);
     inside = true;
@@ -245,7 +257,7 @@ const start = (): void => {
   let limit = 0.021;
   let mean = 0.016;
   let probe = 0;
-  let idle = 0;
+  let idle: number[] = [];
   const target = new THREE.Vector3();
 
   const advance = (steps: number): void => {
@@ -282,7 +294,7 @@ const start = (): void => {
     return along > 0.08 && along < far + 0.2 && aside < 0.38;
   });
   const wander = (dt: number): void => {
-    document.body.classList.toggle('watching', clock - Math.max(lastTouch, lastMove) > 12 && opening === 0 && clock > 40);
+    document.body.classList.toggle('watching', !held && !spaceHeld && clock - Math.max(lastTouch, lastMove) > 12 && opening === 0 && clock > 40);
     const alone = !calm && !turning && clock - lastTouch > 4 && (over === null || opening > 0);
     if (!alone) nextVisit = Math.max(nextVisit, clock + 20);
     wandering += ((alone && (clock > nextVisit - 16 || opening > 0) ? 1 : 0) - wandering) * (1 - Math.exp(-dt * 2));
@@ -340,9 +352,10 @@ const start = (): void => {
     previous = now;
     if (probe > 0) {
       // Nothing is drawn for a few frames: this is the pace of the browser itself.
-      if (--probe < 8) idle += real / 8;
+      if (--probe < 9) idle.push(real);
       if (probe > 0) return;
-      limit = Math.max(0.021, idle * 1.25);
+      // The middle one of nine, so that a single hitch does not pass for the pace.
+      limit = Math.max(0.021, idle.sort((a, b) => a - b)[4]! * 1.25);
       // Already as fast as the browser goes.
       if (mean < limit) return;
       if (haste > 0.3 && most > 3) most--;
@@ -365,7 +378,7 @@ const start = (): void => {
       slow = 0;
       if ((haste > 0.3 && most > 3) || (haste < 0.05 && scale > 0.55)) {
         probe = 11;
-        idle = 0;
+        idle = [];
       }
     }
 

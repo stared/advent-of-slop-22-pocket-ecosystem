@@ -71,6 +71,8 @@ export class Life {
   private nextDrop = 300;
   private seen = 0;
   private readonly held = new Float32Array(8).fill(0.125);
+  /** Sown by hand but not yet counted, fading as the census catches up. */
+  private readonly handful = new Float32Array(8);
   private readonly gone = new Array<boolean>(8).fill(false);
   private leader = -1;
   private quiet = 40;
@@ -217,7 +219,10 @@ export class Life {
   private chronicle(agents: Agent[], n: number): void {
     const now = new Float32Array(8);
     for (const a of agents) now[genus(a.tag)]! += 1 / n;
-    for (let k = 0; k < 8; k++) this.held[k]! += (now[k]! - this.held[k]!) * 0.08;
+    for (let k = 0; k < 8; k++) {
+      this.held[k]! += (now[k]! - this.held[k]!) * 0.08;
+      this.handful[k]! *= 0.92;
+    }
     if (--this.quiet > 0) return;
     const say = (text: string, k: number): void => {
       this.quiet = 45;
@@ -304,9 +309,10 @@ export class Life {
   /** Sows spores by hand, of the genus that is rarest now. Returns its tag, or null over water. */
   plant(x: number, z: number): number | null {
     if (this.terrain.isWater(x, z)) return null;
-    const rare = this.held.indexOf(Math.min(...this.held));
+    const seen = Array.from(this.held, (v, k) => v + this.handful[k]!);
+    const rare = seen.indexOf(Math.min(...seen));
     // Sown again before it shows in the census, the next one is another.
-    this.held[rare]! += 0.05;
+    this.handful[rare]! += 0.05;
     const genome = randomGenome(((rare + between(-0.15, 0.15)) / 8) * TAU);
     const y = Math.max(WATER, this.terrain.height(x, z));
     for (let k = 0; k < 60; k++) {
