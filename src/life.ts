@@ -74,8 +74,11 @@ export class Life {
   /** Sown by hand but not yet counted, fading as the census catches up. */
   private readonly handful = new Float32Array(8);
   private readonly gone = new Array<boolean>(8).fill(false);
+  /** The genus that died out last. */
+  private offered = -1;
   private leader = -1;
-  private quiet = 40;
+  // The opening is for looking.
+  private quiet = 190;
   private hunting = false;
   private fast = false;
   private stride = 1;
@@ -232,7 +235,8 @@ export class Life {
       const share = this.held[k]!;
       if (!this.gone[k] && share < 0.004) {
         this.gone[k] = true;
-        return say(`${GENERA[k]} has died out. Its spores may still be drifting.`, k);
+        this.offered = k;
+        return say(`${GENERA[k]} has died out. ${matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click'} to sow it again.`, k);
       }
       if (this.gone[k] && share > 0.03) {
         this.gone[k] = false;
@@ -310,7 +314,8 @@ export class Life {
   plant(x: number, z: number): number | null {
     if (this.terrain.isWater(x, z)) return null;
     const seen = Array.from(this.held, (v, k) => v + this.handful[k]!);
-    const rare = seen.indexOf(Math.min(...seen));
+    // First the one that the news has just offered.
+    const rare = this.gone[this.offered] && this.handful[this.offered]! < 0.01 ? this.offered : seen.indexOf(Math.min(...seen));
     // Sown again before it shows in the census, the next one is another.
     this.handful[rare]! += 0.05;
     const genome = randomGenome(((rare + between(-0.15, 0.15)) / 8) * TAU);
