@@ -56,3 +56,8 @@ dialog button:hover { background: #47583b; }
 @media (max-width: 1000px) { .finds { left: auto; right: 1.4rem; bottom: 4.9rem; transform: none; } }
 @media (max-width: 640px) { .news { top: 2.6rem; max-width: calc(100vw - 2.8rem); } .finds { bottom: auto; top: 6rem; right: 0.7rem; flex-direction: column; padding: 0.7rem 0.35rem; } }
 @media (prefers-reduced-motion: reduce) { .news, .river, .river span { transition: none; } .finds .fresh svg { animation: none; } }
+
+.panel, .controls, .finds, .river, advent-badge { transition: opacity 1.4s; }
+/* Nobody has moved for a while: only the moss is left. */
+.watching :is(.panel, .controls, .finds):not(:focus-within) { opacity: 0; }
+.watching .river { opacity: 0.35; }

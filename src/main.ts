@@ -72,6 +72,9 @@ const start = (): void => {
     ray.setFromCamera(pointer, camera);
     return terrain.hit(ray.ray);
   };
+  let lastMove = 0;
+  addEventListener('pointermove', () => (lastMove = clock));
+  addEventListener('keydown', () => (lastMove = clock));
   const place = (e: PointerEvent): void => {
     pointer.set((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2);
     inside = true;
@@ -254,6 +257,7 @@ const start = (): void => {
   let nextVisit = 24;
   let wandering = 0;
   const wander = (dt: number): void => {
+    document.body.classList.toggle('watching', clock - Math.max(lastTouch, lastMove) > 12 && opening === 0 && clock > 40);
     const alone = !calm && !turning && clock - lastTouch > 4 && (over === null || opening > 0);
     if (!alone) nextVisit = Math.max(nextVisit, clock + 20);
     wandering += ((alone && (clock > nextVisit - 16 || opening > 0) ? 1 : 0) - wandering) * (1 - Math.exp(-dt * 2));
@@ -334,7 +338,7 @@ const start = (): void => {
     if (steps > 0) advance(steps);
     weather(dt);
     shine();
-    sound.breathe(clock * 0.55, haste);
+    sound.breathe(clock * 0.55, haste, world.shared.uNight!.value as number);
     draw(dt);
   };
 
@@ -371,7 +375,7 @@ const start = (): void => {
     requestAnimationFrame(frame);
   };
   void grow();
-  if (params.has('debug')) Object.assign(window, { jar: { sim, life, view, goal, world, post, renderer, terrain, screen: (x: number, z: number) => { const v = new THREE.Vector3(x, terrain.height(x, z), z).project(camera); return [((v.x + 1) / 2) * innerWidth, ((1 - v.y) / 2) * innerHeight]; }, stats: () => ({ scale, most, slow, steps: sim.steps }) } });
+  if (params.has('debug')) Object.assign(window, { jar: { sound, sim, life, view, goal, world, post, renderer, terrain, screen: (x: number, z: number) => { const v = new THREE.Vector3(x, terrain.height(x, z), z).project(camera); return [((v.x + 1) / 2) * innerWidth, ((1 - v.y) / 2) * innerHeight]; }, stats: () => ({ scale, most, slow, steps: sim.steps }) } });
 };
 
 try {

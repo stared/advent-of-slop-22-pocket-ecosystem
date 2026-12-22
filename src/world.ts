@@ -507,11 +507,13 @@ out vec4 o;
 uniform vec3 uTint, uTint2;
 uniform float uLeaf, uGlow, uNight;
 void main() {
+  // A leaf right before the lens would hide everything.
+  if (hash21(gl_FragCoord.xy) > smoothstep(0.3, 0.55, distance(uCam, vP))) discard;
   vec3 v = normalize(uCam - vP), n = normalize(vN);
   if (dot(n, v) < 0.0) n = -n;
   vec3 alb = mix(uTint, uTint2, vnoise(vP.xz * 40.0));
   float li = mix(texture(tLight, vP.xz * 0.5 + 0.5).r, 1.0, 0.35);
-  float through = pow(max(dot(-v, uSunDir), 0.0), 2.0) * uLeaf;
+  float through = (0.22 + 0.9 * pow(max(dot(-v, uSunDir), 0.0), 2.0)) * uLeaf;
   float wrap = clamp((dot(n, uSunDir) + 0.3) / 1.3, 0.0, 1.0);
   o = vec4(alb * (uSunCol * li * (wrap + through) + ambient(n) * 0.8 + warmth(vP, n, 0.5)) + 0.05 * uSkyCol * pow(1.0 - max(dot(n, v), 0.0), 4.0) + uGlow * uNight * vec3(0.1, 0.42, 0.2) * (0.5 + 0.5 * pow(max(dot(n, v), 0.0), 2.0)), 1.0);
 }
@@ -616,27 +618,58 @@ const bugGeometry = (): THREE.BufferGeometry => {
   return mergeGeometries(parts.map((p) => { p.deleteAttribute('uv'); return p; }))!;
 };
 
-const frond = (length: number, lift: number, turn: number): THREE.BufferGeometry => {
+/** A fern leaf: an arching stem, leaflets on both sides, and lobes on every leaflet. */
+const frond = (length: number, lift: number, turn: number, seed: number): THREE.BufferGeometry => {
   const v: number[] = [];
-  const spine = (t: number): THREE.Vector3 =>
-    new THREE.Vector3(Math.cos(turn) * length * t * 0.85, lift * (t * 1.7 - t * t * 1.15), Math.sin(turn) * length * t * 0.85);
+  const nrm: number[] = [];
+  const forward = new THREE.Vector3(Math.cos(turn), 0, Math.sin(turn));
   const across = new THREE.Vector3(-Math.sin(turn), 0, Math.cos(turn));
-  const n = 24;
-  for (let k = 1; k < n; k++) {
-    const t = k / n;
-    const a = spine(t);
-    const b = spine(t + 0.55 / n);
-    const w = length * 0.3 * Math.sin(Math.PI * Math.min(1, t * 0.86 + 0.13)) ** 0.9;
-    const tip = spine(Math.min(1, t + 0.07));
+  const spine = (t: number): THREE.Vector3 =>
+    forward.clone().multiplyScalar(length * (0.92 * t - 0.12 * t * t)).addScaledVector(across, length * 0.07 * Math.sin(t * 2.2 + seed) * t).setY(lift * (t * 2.3 - t * t * 1.6));
+  const tri = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, n: THREE.Vector3): void => {
+    for (const p of [a, b, c]) {
+      v.push(p.x, p.y, p.z);
+      nrm.push(n.x, n.y, n.z);
+    }
+  };
+  const up = (t: number): THREE.Vector3 => spine(t + 0.01).sub(spine(t - 0.01)).cross(across).multiplyScalar(-1).normalize();
+  // Stem
+  for (let k = 0; k < 16; k++) {
+    const [a, b] = [spine(k / 16), spine((k + 1) / 16)];
+    const w = length * 0.011 * (1 - k / 18);
+    const n = up(k / 16 + 0.02);
+    const [l, r] = [across.clone().multiplyScalar(w), across.clone().multiplyScalar(-w)];
+    tri(a.clone().add(l), a.clone().add(r), b.clone().add(r), n);
+    tri(a.clone().add(l), b.clone().add(r), b.clone().add(l), n);
+  }
+  const pinnae = 25;
+  for (let k = 3; k < pinnae; k++) {
+    const t = k / pinnae;
+    const root = spine(t);
+    const n = up(t);
+    const along = spine(t + 0.02).sub(root).normalize();
+    const long = length * 0.34 * Math.sin(Math.PI * Math.min(1, t * 0.88 + 0.1)) ** 0.85 * (0.93 + 0.14 * Math.sin(k * 7.3 + seed));
     for (const side of [-1, 1]) {
-      const end = tip.clone().addScaledVector(across, w * side).add(new THREE.Vector3(0, -w * 0.28, 0));
-      const mid = a.clone().lerp(end, 0.5).add(new THREE.Vector3(0, 0.004, 0)).addScaledVector(b.clone().sub(a), 1.3);
-      for (const p of [a, b, mid, a, mid, end]) v.push(p.x, p.y, p.z);
+      const out = across.clone().multiplyScalar(side).addScaledVector(along, 0.42 + 0.35 * t).normalize();
+      const at = (u: number): THREE.Vector3 => root.clone().addScaledVector(out, long * u).add(new THREE.Vector3(0, -long * (0.14 + 0.1 * Math.sin(seed + k)) * u * u, 0));
+      const lobes = 8;
+      for (let m = 0; m < lobes; m++) {
+        const u = m / lobes;
+        const wide = (length / pinnae) * 0.72 * (1 - u * 0.92) ** 0.7;
+        const [a, b] = [at(u), at(u + 1.05 / lobes)];
+        for (const edge of [-1, 1]) {
+          const tip = at(u + 0.95 / lobes).addScaledVector(along, edge * wide).addScaledVector(n, -wide * 0.22);
+          const tilt = n.clone().addScaledVector(along, edge * 0.45).addScaledVector(out, 0.15).normalize();
+          const heel = at(u + 0.3 / lobes).addScaledVector(along, edge * wide * 0.86).addScaledVector(n, -wide * 0.16);
+          tri(a, b, tip, tilt);
+          tri(a, tip, heel, tilt);
+        }
+      }
     }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(v), 3));
-  g.computeVertexNormals();
+  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nrm), 3));
   return g;
 };
 
@@ -877,11 +910,11 @@ export class World {
     for (const [x, z, size, n] of FERNS) {
       for (let k = 0; k < n; k++) {
         const s = size * (0.7 + 0.45 * Math.abs(Math.sin(k * 3.7)));
-        fronds.push(at(frond(s, s * (0.85 + 0.4 * Math.sin(k * 5.1)), (k / n) * TAU + 0.35 * Math.sin(k * 7)), x, z));
+        fronds.push(at(frond(s, s * (0.85 + 0.4 * Math.sin(k * 5.1)), (k / n) * TAU + 0.35 * Math.sin(k * 7), k * 1.9), x, z));
       }
     }
     const color = (r: number, g: number, b: number): THREE.IUniform => ({ value: new THREE.Vector3(r, g, b) });
-    add(mergeGeometries(fronds)!, plainVertex, plantFragment, { uTint: color(0.022, 0.07, 0.018), uTint2: color(0.06, 0.13, 0.03), uGlow: { value: 0 }, uLeaf: { value: 1 } }, { side: THREE.DoubleSide });
+    add(mergeGeometries(fronds)!, plainVertex, plantFragment, { uTint: color(0.035, 0.1, 0.02), uTint2: color(0.09, 0.18, 0.035), uGlow: { value: 0 }, uLeaf: { value: 1 } }, { side: THREE.DoubleSide });
 
     // Bonnet mushrooms on the branch.
     const caps: THREE.BufferGeometry[] = [];
