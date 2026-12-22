@@ -45,6 +45,12 @@ const mate = (a: Genome, b: Genome): Genome => {
   return child;
 };
 
+export type Snapshot = { generation: number; genera: number[]; genes: number[] };
+const DRIFT: [keyof Genome, string, string][] = [
+  ['speed', 'quicker', 'slower'], ['aggression', 'fiercer', 'more peaceful'], ['appetite', 'hungrier', 'more sparing'],
+  ['reach', 'more far-sighted', 'closer-knit'], ['patience', 'later to divide', 'earlier to divide'], ['turn', 'more winding', 'straighter'],
+];
+
 export class Life {
   readonly fruitings: Fruiting[] = [];
   readonly springtails: Springtail[] = [];
@@ -109,6 +115,35 @@ export class Life {
   }
 
   /** Reads the population every so often: strains, history, and where to fruit. */
+  /** The patch now, to compare with later. */
+  snapshot(): Snapshot {
+    const n = Math.max(1, this.agents.length);
+    const genera = new Array<number>(8).fill(0);
+    for (const a of this.agents) genera[genus(a.tag)]! += 1 / n;
+    return { generation: this.generation, genera, genes: DRIFT.map(([gene]) => this.agents.reduce((s, a) => s + a[gene], 0) / n) };
+  }
+
+  /** What evolved since the snapshot, measured from the living, or null when too little time has passed. */
+  since(was: Snapshot): { text: string; tag: number } | null {
+    const now = this.snapshot();
+    const passed = Math.round(now.generation - was.generation);
+    if (passed < 2) return null;
+    const drift = DRIFT.map(([, more, less], k) => ({ d: now.genes[k]! - was.genes[k]!, more, less }))
+      .filter(({ d }) => Math.abs(d) > 0.035)
+      .sort((a, b) => Math.abs(b.d) - Math.abs(a.d))
+      .slice(0, 2)
+      .map(({ d, more, less }) => (d > 0 ? more : less));
+    const change = now.genera.map((v, k) => v - was.genera[k]!);
+    const up = change.indexOf(Math.max(...change));
+    const down = change.indexOf(Math.min(...change));
+    const percent = (v: number): string => `${Math.round(v * 100)}%`;
+    const body = drift.length > 0 ? ` Slime grew ${drift.join(' and ')}.` : ' Its nature held.';
+    const [who, verb] = change[up]! >= -change[down]! ? [up, 'rose'] : [down, 'fell'];
+    // Let it be read before the next piece of news.
+    this.quiet = Math.max(this.quiet, 40);
+    return { text: `${passed} generations passed.${body} ${GENERA[who]} ${verb} from ${percent(was.genera[who]!)} to ${percent(now.genera[who]!)}.`, tag: (who / 8) * TAU };
+  }
+
   observe(agents: Agent[], share: number): void {
     this.agents = agents;
     this.share = share;

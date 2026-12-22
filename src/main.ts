@@ -239,6 +239,8 @@ const start = (): void => {
   let sinceSample = 0;
   let slow = 0;
   let most = 8;
+  /** The patch as it was when time began to race. */
+  let before: ReturnType<typeof life.snapshot> | null = null;
   // A browser may cap the frame rate, to save the battery for one. Then drawing less would only blur.
   let limit = 0.021;
   let mean = 0.016;
@@ -356,6 +358,12 @@ const start = (): void => {
 
     over = turning ? null : pick();
     const racing = held || spaceHeld;
+    if (racing && before === null) before = life.snapshot();
+    if (!racing && before !== null) {
+      const told = life.since(before);
+      if (told !== null) panel.news(told.text, told.tag);
+      before = null;
+    }
     haste += ((racing ? 1 : 0) - haste) * (1 - Math.exp(-dt * 2.2));
     const heat = over === null ? 0 : held ? 1.6 : 0.75;
     sim.warm.w += (heat - sim.warm.w) * (1 - Math.exp(-dt * 4));
