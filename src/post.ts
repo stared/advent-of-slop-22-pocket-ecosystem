@@ -41,8 +41,8 @@ export class Post {
         vec3 sum = texture(tColor, vUv).rgb;
         float total = 1.0;
         float turn = 6.2832 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-        for (int i = 1; i < 40; i++) {
-          float r = sqrt(float(i) / 40.0) * 0.011, a = float(i) * 2.39996 + turn;
+        for (int i = 1; i < 28; i++) {
+          float r = sqrt(float(i) / 28.0) * 0.011, a = float(i) * 2.39996 + turn;
           vec2 q = vUv + r * vec2(cos(a) * uPx.x / uPx.y, sin(a));
           float d = z(q), c = coc(d);
           if (d > d0) c = min(c, c0 * 1.5);

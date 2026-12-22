@@ -6,6 +6,7 @@ export class Sound {
   private echo!: GainNode;
   private hum!: BiquadFilterNode;
   private last = 0;
+  private drops!: GainNode;
 
   toggle(): boolean {
     if (this.context === null) this.build();
@@ -39,6 +40,17 @@ export class Sound {
       o.connect(this.hum);
       o.start();
     }
+    // Rain: bright noise, unheard until it falls.
+    const hiss = c.createBuffer(2, c.sampleRate * 4, c.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = hiss.getChannelData(ch);
+      for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * (Math.random() < 0.004 ? 1 : 0.12);
+    }
+    const shower = new AudioBufferSourceNode(c, { buffer: hiss, loop: true });
+    this.drops = new GainNode(c, { gain: 0 });
+    shower.connect(new BiquadFilterNode(c, { type: 'bandpass', frequency: 2600, Q: 0.4 })).connect(this.drops);
+    this.drops.connect(this.out);
+    shower.start();
     // Damp air.
     const air = c.createBuffer(1, c.sampleRate * 3, c.sampleRate);
     const data = air.getChannelData(0);
@@ -47,6 +59,10 @@ export class Sound {
     const wind = new AudioBufferSourceNode(c, { buffer: air, loop: true });
     wind.connect(new GainNode(c, { gain: 0.16 })).connect(this.out);
     wind.start();
+  }
+
+  rain(amount: number): void {
+    if (this.on && this.context !== null) this.drops.gain.setTargetAtTime(0.35 * amount, this.context.currentTime, 0.5);
   }
 
   breathe(phase: number, haste: number): void {

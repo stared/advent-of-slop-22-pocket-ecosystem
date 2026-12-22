@@ -56,6 +56,7 @@ uniform sampler2D tLight;
 uniform vec4 uWarm;   // xz of the pointer, radius, strength
 uniform vec3 uWarmPos;
 uniform vec3 uCam;
+uniform float uDamp;
 uniform vec3 uFog, uTop;
 /** The forest above, as a wet surface reflects it: bright gaps between dark leaves. */
 vec3 surroundings(vec3 r) {

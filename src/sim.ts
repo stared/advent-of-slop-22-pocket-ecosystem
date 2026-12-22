@@ -234,10 +234,11 @@ layout(location = 1) out vec4 oEnv;    // bacteria, old slime, mass * energy, de
 layout(location = 2) out vec4 oOsc;    // contraction wave as a complex number, warmth left behind
 layout(location = 3) out vec4 oTrait;  // mass * (speed, aggression, appetite, reach)
 uniform sampler2D tTrail, tEnv, tOsc, tTrait, tD0, tD1, tD2, tHabitat;
-uniform float uSeedF;
+uniform float uSeedF, uDamp;
 uniform vec4 uWarm;
 uniform vec4 uPulse;
 uniform vec4 uDrop[${DROP}];
+uniform vec2 uSnail;
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   ivec2 top = textureSize(tTrail, 0) - 1;
@@ -265,13 +266,14 @@ void main() {
   oTrail = mix(old, tr, 0.42) * 0.925 + d0;
   oTrait = mix(texelFetch(tTrait, p, 0), ge, 0.42) * 0.925 + texelFetch(tD2, p, 0);
   float food = mix(e.x, en.x, 0.03);
-  food += 0.012 * food * (1.0 - food / max(cap, 0.02)) + 0.00003 * cap + 0.012 * e.w - 0.2 * d1.x;
+  food += 0.012 * (1.0 + 1.2 * uDamp) * food * (1.0 - food / max(cap, 0.02)) + 0.00003 * cap + 0.012 * e.w - 0.2 * d1.x;
   float litter = mix(e.w, en.w, 0.1) * 0.988 + 0.16 * d1.z;
   for (int k = 0; k < ${DROP}; k++) {
     float d = distance(pos, uDrop[k].xy) / max(uDrop[k].z, 1e-4);
     litter += uDrop[k].w * exp(-d * d);
   }
   float slime = max(e.y * 0.9988, min(1.0, oTrail.x * 0.6));
+  slime = max(slime, 0.95 * smoothstep(0.016, 0.009, distance(pos, uSnail)));
   oEnv = vec4(clamp(food, 0.0, 1.6), slime, mix(e.z, en.z, 0.42) * 0.925 + d1.y, min(litter, 2.0));
 
   // Each patch of slime is an oscillator, faster where there is food, coupled to its neighbours.
@@ -294,6 +296,7 @@ in vec2 vUv;
 out vec4 o;
 uniform sampler2D tSurface, tOcc;
 uniform vec3 uSunDir;
+uniform float uTime;
 void main() {
   float y = texture(tSurface, vUv).x + 0.004;
   float vis = 1.0;
@@ -306,7 +309,11 @@ void main() {
     vis = min(vis, 0.5 + (ray - texture(tSurface, q).x) / (0.06 * t + 0.006));
   }
   float o1 = texture(tOcc, vUv - uSunDir.xz * 0.02).r;
-  o = vec4(clamp(vis, 0.0, 1.0) * exp(-o1), exp(-0.7 * texture(tOcc, vUv).r), 0.0, 1.0);
+  // Sun through leaves far above, which a slow wind moves.
+  vec2 up = (vUv * 2.0 - 1.0) * 1.5 + uSunDir.xz * 2.0 + vec2(0.05 * sin(uTime * 0.31), 0.04 * sin(uTime * 0.23 + 1.0));
+  float leaves = fbm(up + 0.12 * vec2(sin(uTime * 0.17), cos(uTime * 0.13))) + 0.22 * (vnoise(up * 5.0 + 0.2 * sin(uTime * 0.4)) - 0.5);
+  float dapple = mix(0.2, 1.12, smoothstep(0.36, 0.54, leaves));
+  o = vec4(clamp(vis, 0.0, 1.0) * exp(-o1) * dapple, exp(-0.7 * texture(tOcc, vUv).r), 0.0, 1.0);
 }
 `;
 
@@ -372,6 +379,7 @@ export class Sim {
   readonly graze = Array.from({ length: GRAZE }, () => new THREE.Vector3(9, 9, 0));
   readonly blight: number[] = Array.from({ length: BINS }, () => 0);
   readonly occluders: THREE.Points;
+  readonly snail = new THREE.Vector2(9, 9);
   steps = 0;
 
   private readonly spawn = pack(SPAWN);
@@ -437,10 +445,10 @@ export class Sim {
     }, depositVertex, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor, transparent: true });
     this.fieldMaterial = make(fieldShader, {
       tTrail: { ...none }, tEnv: { ...none }, tOsc: { ...none }, tTrait: { ...none }, tD0: { value: this.deposit.textures[0] }, tD1: { value: this.deposit.textures[1] }, tD2: { value: this.deposit.textures[2] },
-      tHabitat, uSeedF: { value: Math.random() * 100 }, uWarm: { value: this.warm }, uPulse: { value: this.pulse }, uDrop: { value: this.drop },
+      tHabitat, uSeedF: { value: Math.random() * 100 }, uDamp: { value: 0 }, uSnail: { value: this.snail }, uWarm: { value: this.warm }, uPulse: { value: this.pulse }, uDrop: { value: this.drop },
     });
     this.skinMaterial = make(skinShader, { tFrom: { ...none }, tTrait: { ...none }, tLastTrait: { ...none }, tEnv: { ...none }, tLast: { ...none }, uDir: { value: new THREE.Vector2() }, uKeep: { value: 0 } });
-    this.lightMaterial = make(lightShader, { tSurface, tOcc: { value: this.occTarget.texture }, uSunDir: { value: sunDir } });
+    this.lightMaterial = make(lightShader, { tSurface, tOcc: { value: this.occTarget.texture }, uSunDir: { value: sunDir }, uTime: { value: 0 } });
 
     const slots = new THREE.BufferGeometry();
     slots.setAttribute('position', new THREE.BufferAttribute(new Float32Array(side * side * 3), 3));
@@ -471,6 +479,8 @@ export class Sim {
   get env(): THREE.Texture { return this.fields[0].textures[1]!; }
   get osc(): THREE.Texture { return this.fields[0].textures[2]!; }
   get lightMap(): THREE.Texture { return this.lightTarget.texture; }
+  /** How wet the last rain has left the ground, 0..1. Bacteria grow faster in it. */
+  set damp(v: number) { this.fieldMaterial.uniforms.uDamp!.value = v; }
   set day(v: number) { this.agentMaterial.uniforms.uDay!.value = v; }
 
   /** Agents appear in empty slots over the next few steps. */
@@ -502,7 +512,8 @@ export class Sim {
     this.skins.reverse();
   }
 
-  light(): void {
+  light(time = 0): void {
+    this.lightMaterial.uniforms.uTime!.value = time;
     this.renderer.setRenderTarget(this.occTarget);
     this.renderer.clear();
     this.renderer.render(this.occScene, this.camera);

@@ -69,7 +69,7 @@ export class Life {
       this.sim.sow({ x, z, r: 0.05, chance: 0.0011, genome }, 12);
       this.bank.push(genome);
     }
-    for (let k = 0; k < GRAZE - 2; k++) {
+    for (let k = 0; k < GRAZE - 1; k++) {
       const [x, z] = this.land(Math.random() * TAU, between(0.1, 0.85));
       this.springtails.push({ x, z, y: 0, heading: Math.random() * TAU, walk: Math.random() * 100, hop: 0, hx: x, hz: z, meal: 0, cargo: null });
     }
@@ -177,7 +177,7 @@ export class Life {
     if (lead !== this.leader && this.held[lead]! > 0.26) {
       const before = this.leader;
       this.leader = lead;
-      return say(before < 0 ? `${GENERA[lead]} has taken the lead.` : `${GENERA[lead]} has overtaken ${GENERA[before]}.`, lead);
+      return before < 0 ? undefined : say(`${GENERA[lead]} has overtaken ${GENERA[before]}.`, lead);
     }
     const [speed, aggression] = this.mean;
     if (!this.hunting && aggression > 0.42) {

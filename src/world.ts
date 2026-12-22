@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { common, lighting } from './glsl';
 import { BURST, GONE, type Life, RIPE } from './life';
 import type { Sim } from './sim';
+import { Snail } from './snail';
 import { TAU, strainRgb } from './strains';
 import { type Terrain, WATER } from './terrain';
 
@@ -72,7 +73,7 @@ uniform float uTime, uNight;
 vec4 substrate(vec2 at, vec2 lay, float y) {
   vec2 uv = at * 0.5 + 0.5, p = at + lay;
   vec4 s = texture(tSurface, uv);
-  float wet = texture(tHabitat, uv).y;
+  float wet = max(texture(tHabitat, uv).y, uDamp * (0.55 + 0.45 * smoothstep(0.4, 0.6, vnoise(p * 9.0))));
   float n1 = fbm(p * 26.0), n2 = fbm(p * 90.0 + 7.0), n3 = vnoise(p * 300.0);
   vec3 soil = mix(vec3(0.018, 0.012, 0.008), vec3(0.075, 0.047, 0.028), n1 * 0.7 + n2 * 0.5);
   float crumb = vnoise(p * 420.0) * 0.6 + vnoise(p * 900.0) * 0.4;
@@ -90,7 +91,7 @@ vec4 substrate(vec2 at, vec2 lay, float y) {
     stone = mix(stone, mix(vec3(0.27, 0.31, 0.22), vec3(0.36, 0.27, 0.08), step(0.62, vnoise3(q * 7.0 + 9.0))) * (0.6 + 0.6 * d), crust * 0.75);
   }
   vec2 along = normalize(vec2(1.14, 0.08));
-  float grain = fbm(vec2(dot(p, along), dot(p, vec2(-along.y, along.x))) * vec2(14.0, 110.0));
+  float grain = s.w < 0.01 ? 0.0 : fbm(vec2(dot(p, along), dot(p, vec2(-along.y, along.x))) * vec2(14.0, 110.0));
   vec3 wood = mix(vec3(0.045, 0.026, 0.016), vec3(0.24, 0.15, 0.09), grain * 1.15 - 0.1);
   vec3 alb = mix(mix(soil, moss, s.y), stone, s.z * (1.0 - s.y));
   return vec4(mix(alb, wood, s.w * (1.0 - 0.75 * s.y)) * (1.0 - 0.5 * wet), wet);
@@ -156,6 +157,7 @@ void main() {
   vec3 gn = normalize(n + vec3(b0 - ROUGH(q0 + vec3(0.3, rise.x, 0.0)), 0.0, b0 - ROUGH(q0 + vec3(0.0, rise.y, 0.3))) * micro * 500.0);
   float tinted = thick(uv + uSunDir.xz / max(uSunDir.y, 0.25) * 0.006) * (1.0 - cover);
   vec3 lit = sun * mix(vec3(1.0), 0.25 + 0.6 * hue, tinted * 0.8);
+  float close = smoothstep(2.4, 0.7, away);
   vec3 dry = alb * (lit * max(dot(gn, uSunDir), 0.0) + ambient(gn) * ao + warmth(vP, gn, 0.2));
   float rough = mix(0.75, 0.3, max(wet, glaze * 0.7));
   float sheen = max(wet, glaze * 0.8);
@@ -171,9 +173,8 @@ void main() {
     vec2 w = vec2(1.0 / 300.0, 0.0);
     vec2 slope = vec2(texture(tTrail, uv + w.xy).x - texture(tTrail, uv - w.xy).x, texture(tTrail, uv + w.yx).x - texture(tTrail, uv - w.yx).x);
     vec2 run = vec2(-slope.y, slope.x) / (length(slope) + 0.4) * os.x * 0.016;
-    float close = smoothstep(2.4, 0.7, away);
     vec2 at = vP.xz + lay;
-    vec2 i1 = inside(at + run + shift * depth * 0.25), i2 = inside(at * 0.83 + 5.0 + run * 0.6 + shift * depth * 0.75);
+    vec2 i1 = close < 0.05 ? vec2(0.0) : inside(at + run + shift * depth * 0.25), i2 = close < 0.05 ? vec2(0.0) : inside(at * 0.83 + 5.0 + run * 0.6 + shift * depth * 0.75);
     vec3 deep = pow(hue, vec3(1.45));
     vec3 body = mix(hue, deep, 0.35 + 0.4 * T);
     // Hunters darken towards the thorns; the fast show the threads they run along.
@@ -226,7 +227,7 @@ void main() {
   vP = vec3(iA.x + c * side.x - s * side.y, textureLod(tSurface, uv, 0.0).x - 0.002 + h * y, iA.y + s * side.x + c * side.y);
   if (h < 0.001) vP.y -= 0.03;
   vP.xz = vP.xz * uTile.xy + uTile.zw;
-  vec2 nn = normalize(vec2(position.x, position.z) + 1e-4);
+  vec2 nn = vec2(position.x * 0.5, 0.45);
   vN = normalize(vec3(c * nn.x - s * nn.y, 0.9, s * nn.x + c * nn.y) * vec3(uTile.x, 1.0, uTile.y));
   vC = vec4(iB.x, y, smoothstep(0.08, 0.55, T) * smoothstep(0.4, 0.85, length(tr.yz) / max(tr.x, 1e-4)), textureLod(tHabitat, uv, 0.0).w);
   vTag = atan(tr.z, tr.y);
@@ -307,7 +308,7 @@ void main() {
     vec3 c = surroundings(vec3(-r.x, abs(r.y) * 0.6 + 0.1, -r.z)) * 0.32 + vec3(0.02, 0.035, 0.012);
     c = mix(c, surroundings(reflect(-v, n)), 0.05 + 0.9 * pow(1.0 - nv, 4.0));
     c += uSunCol * li.r * (ggx(n, v, uSunDir, 0.08) * 1.5 + 0.35 * pow(max(dot(-n, uSunDir), 0.0), 3.0));
-    o = vec4(c, 1.0);
+    o = vec4(c * (0.35 + 0.65 * smoothstep(0.2, 1.2, uSunCol.g)), 1.0);
     return;
   }
   if (dot(n, v) < 0.0) n = -n;
@@ -349,11 +350,29 @@ void main() {
 }
 `;
 
+/** Rings of raindrops: slope of the surface at a point. */
+const ringGlsl = /* glsl */ `
+vec2 rings(vec2 p, float time, float amount) {
+  vec2 sum = vec2(0.0);
+  for (int k = 0; k < 3; k++) {
+    vec2 g = p * (13.0 + 5.0 * float(k)) + float(k) * 3.7, id = floor(g);
+    float t = time * 1.1 + hash21(id + float(k) * 11.0) * 7.0, turn = floor(t);
+    t -= turn;
+    if (hash21(id + turn * 1.7) > amount) continue;
+    vec2 d = g - id - 0.3 - 0.4 * vec2(hash21(id + turn), hash21(id - turn));
+    float l = length(d), x = (l - t * 0.5) * 26.0;
+    sum += d / max(l, 1e-3) * sin(x * 1.1) * exp(-x * x * 0.35) * (1.0 - t) * smoothstep(0.5, 0.3, l);
+  }
+  return sum;
+}
+`;
+
 const waterFragment = /* glsl */ `
 ${common}
 ${lighting}
+${ringGlsl}
 uniform sampler2D tSurface;
-uniform float uTime;
+uniform float uTime, uRain;
 in vec3 vP, vN;
 out vec4 o;
 void main() {
@@ -362,12 +381,13 @@ void main() {
   vec2 q = vP.xz * 22.0;
   float t = uTime * 0.22;
   vec2 g = vec2(vnoise(q + t) - vnoise(q + vec2(0.3, 0.0) + t), vnoise(q - t * 0.8) - vnoise(q + vec2(0.0, 0.3) - t * 0.8));
-  vec3 n = normalize(vec3(g.x * 0.12, 1.0, g.y * 0.12)), v = normalize(uCam - vP);
+  g = g * 0.1 + rings(vP.xz, uTime, uRain) * 0.13;
+  vec3 n = normalize(vec3(g.x, 1.0, g.y)), v = normalize(uCam - vP);
   float f = 0.03 + 0.97 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
   float li = texture(tLight, vP.xz * 0.5 + 0.5).r;
-  vec3 deep = vec3(0.012, 0.03, 0.022) * (uSunCol * li + uSkyCol);
-  float a = clamp(1.0 - exp(-depth * 34.0), 0.0, 0.92);
-  vec3 col = deep * a + surroundings(reflect(-v, n)) * (f + 0.03) + uSunCol * li * ggx(n, v, uSunDir, 0.09);
+  vec3 deep = mix(vec3(0.05, 0.036, 0.014), vec3(0.008, 0.018, 0.012), clamp(depth * 16.0, 0.0, 1.0)) * (uSunCol * li + uSkyCol * 1.4);
+  float a = clamp(1.0 - exp(-depth * 26.0), 0.0, 0.93);
+  vec3 col = deep * a + surroundings(reflect(-v, n)) * (f * 1.1 + 0.06) + uSunCol * li * ggx(n, v, uSunDir, 0.09);
   float edge = smoothstep(0.004, 0.0, depth);
   o = vec4(col + edge * 0.06 * uSkyCol, min(1.0, a + f));
 }
@@ -450,6 +470,8 @@ out vec3 vP, vN;
 out float vT;
 void main() {
   vec3 p = position;
+  float leg = smoothstep(0.005, 0.0, p.y) * step(0.002, abs(p.z));
+  p.x += leg * iB.y * 0.0022 * sin(iB.x * 0.7 + floor(position.x * 260.0) * 2.1 + sign(p.z) * 1.57);
   p.y += 0.0007 * sin(iB.x * 0.5 + position.x * 300.0) * iB.y;
   float c = cos(iA.w), s = sin(iA.w);
   vP = iA.xyz + vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
@@ -478,7 +500,7 @@ ${lighting}
 in vec3 vP, vN;
 out vec4 o;
 uniform vec3 uTint, uTint2;
-uniform float uLeaf;
+uniform float uLeaf, uGlow, uNight;
 void main() {
   vec3 v = normalize(uCam - vP), n = normalize(vN);
   if (dot(n, v) < 0.0) n = -n;
@@ -486,7 +508,7 @@ void main() {
   float li = mix(texture(tLight, vP.xz * 0.5 + 0.5).r, 1.0, 0.35);
   float through = pow(max(dot(-v, uSunDir), 0.0), 2.0) * uLeaf;
   float wrap = clamp((dot(n, uSunDir) + 0.3) / 1.3, 0.0, 1.0);
-  o = vec4(alb * (uSunCol * li * (wrap + through) + ambient(n) * 0.8 + warmth(vP, n, 0.5)) + 0.05 * uSkyCol * pow(1.0 - max(dot(n, v), 0.0), 4.0), 1.0);
+  o = vec4(alb * (uSunCol * li * (wrap + through) + ambient(n) * 0.8 + warmth(vP, n, 0.5)) + 0.05 * uSkyCol * pow(1.0 - max(dot(n, v), 0.0), 4.0) + uGlow * uNight * vec3(0.1, 0.42, 0.2) * (0.5 + 0.5 * pow(max(dot(n, v), 0.0), 2.0)), 1.0);
 }
 `;
 
@@ -619,8 +641,10 @@ export class World {
   readonly scene = new THREE.Scene();
   readonly shared: Uniforms;
   private readonly bodies: { mesh: THREE.Mesh; a: THREE.InstancedBufferAttribute; b: THREE.InstancedBufferAttribute; c: THREE.InstancedBufferAttribute }[] = [];
+  readonly snail: Snail;
   private readonly bugs: { mesh: THREE.Mesh; a: THREE.InstancedBufferAttribute; b: THREE.InstancedBufferAttribute };
   private readonly dust: THREE.Points;
+  private readonly rain: THREE.Mesh;
 
   constructor(private readonly sim: Sim, private readonly terrain: Terrain, sunDir: THREE.Vector3, detail: number) {
     const u = (value: unknown): THREE.IUniform => ({ value });
@@ -629,7 +653,7 @@ export class World {
       uFog: u(new THREE.Color()), uTop: u(new THREE.Color()), uNight: u(0),
       tLight: u(sim.lightMap), tTrail: u(null), tTraits: u(null), uMean: u(new THREE.Vector4()), uSpread: u(new THREE.Vector4(1, 1, 1, 1)), tEnv: u(null), tOsc: u(null),
       tSurface: u(terrain.surfaceTexture), tHabitat: u(terrain.habitatTexture),
-      uWarm: u(sim.warm), uWarmPos: u(new THREE.Vector3()), uCam: u(new THREE.Vector3()), uTime: u(0), uScale: u(1000),
+      uWarm: u(sim.warm), uWarmPos: u(new THREE.Vector3()), uCam: u(new THREE.Vector3()), uTime: u(0), uScale: u(1000), uDamp: u(0), uRain: u(0),
     };
     const add = (geometry: THREE.BufferGeometry, vertexShader: string, fragmentShader: string, own: Uniforms = {}, more: Partial<THREE.ShaderMaterialParameters> = {}): THREE.Mesh => {
       const material = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader, fragmentShader, uniforms: { ...this.shared, ...own }, ...more });
@@ -647,9 +671,11 @@ export class World {
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
       if (i !== 0 || j !== 0) add(new THREE.PlaneGeometry(2, 2, coarse, coarse).rotateX(-Math.PI / 2).translate(2 * i, 0, 2 * j), groundVertex, groundFragment);
     }
-    this.moss(Math.round(240000 * detail), add);
+    this.moss(Math.round(230000 * detail), add);
     this.plants(add);
     this.litter(add, detail);
+    this.snail = new Snail(this.shared, terrain);
+    this.scene.add(this.snail.mesh);
     KINDS.forEach((kind, k) => {
       const g = new THREE.InstancedBufferGeometry().copy(bodyGeometry(kind) as THREE.InstancedBufferGeometry);
       const at = (size: number, name: string): THREE.InstancedBufferAttribute => {
@@ -680,6 +706,31 @@ export class World {
       transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     });
 
+    {
+      const g = new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(1, 1) as unknown as THREE.InstancedBufferGeometry);
+      g.setAttribute('iA', new THREE.InstancedBufferAttribute(Float32Array.from({ length: 700 * 4 }, () => Math.random()), 4));
+      g.instanceCount = 700;
+      this.rain = add(g, /* glsl */ `
+        precision highp float;
+        in vec3 position;
+        in vec4 iA;
+        uniform mat4 viewMatrix, projectionMatrix;
+        uniform vec3 uCam;
+        uniform float uTime, uRain;
+        out vec2 vQ;
+        out float vA;
+        void main() {
+          float fall = fract(iA.z - uTime * (1.5 + 0.5 * iA.w));
+          vec3 base = vec3((iA.x * 2.0 - 1.0) * 1.5, fall * 1.3 - 0.1, (iA.y * 2.0 - 1.0) * 1.5);
+          vec3 side = normalize(cross(vec3(0.04, 1.0, 0.0), uCam - base));
+          vQ = position.xy;
+          vA = step(iA.w, uRain) * smoothstep(0.35, 0.7, distance(uCam, base));
+          gl_Position = projectionMatrix * viewMatrix * vec4(base + side * position.x * 0.0022 + vec3(0.04, 1.0, 0.0) * position.y * 0.075, 1.0);
+        }`, 'precision highp float; in vec2 vQ; in float vA; out vec4 o; uniform vec3 uSkyCol; void main() { float a = vA * smoothstep(0.5, 0.0, abs(vQ.x)) * smoothstep(0.5, 0.2, abs(vQ.y)) * 0.3; o = vec4(uSkyCol * a * 1.6, a * 0.3); }', {}, {
+        transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+      });
+      this.rain.renderOrder = 4;
+    }
     const dust = new THREE.BufferGeometry();
     dust.setAttribute('position', new THREE.BufferAttribute(new Float32Array(1100 * 3), 3).setUsage(THREE.DynamicDrawUsage));
     dust.setAttribute('aC', new THREE.BufferAttribute(new Float32Array(1100 * 4), 4).setUsage(THREE.DynamicDrawUsage));
@@ -697,13 +748,8 @@ export class World {
 
   private moss(count: number, add: (g: THREE.BufferGeometry, v: string, f: string, own?: Uniforms, more?: Partial<THREE.ShaderMaterialParameters>) => THREE.Mesh): void {
     const g = new THREE.InstancedBufferGeometry();
-    const ring = (y: number, r: number): number[][] => [0, 1, 2].map((k) => [Math.cos((k / 3) * TAU) * r, y, Math.sin((k / 3) * TAU) * r]);
-    const [lo, mid] = [ring(0, 0.75), ring(0.5, 1)];
-    const v: number[] = [];
-    for (let k = 0; k < 3; k++) {
-      const m = (k + 1) % 3;
-      for (const p of [lo[k]!, mid[k]!, lo[m]!, lo[m]!, mid[k]!, mid[m]!, mid[k]!, [0, 1, 0], mid[m]!]) v.push(...p);
-    }
+    // Three triangles a blade, folded along the middle by its normals.
+    const v = [-1.5, 0, 0, 1.5, 0, 0, 1.25, 0.5, 0, -1.5, 0, 0, 1.25, 0.5, 0, -1.25, 0.5, 0, -1.25, 0.5, 0, 1.25, 0.5, 0, 0, 1, 0];
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(v), 3));
     const a: number[] = [];
     const b: number[] = [];
@@ -716,18 +762,38 @@ export class World {
       a.push(x, z, (0.011 + 0.021 * Math.random()) * (0.55 + 0.75 * clump) * (0.4 + 0.6 * m), Math.random() * TAU);
       b.push(Math.min(1, 0.55 * clump + 0.45 * Math.random()), 0.2 + 1.0 * Math.random());
     }
-    g.setAttribute('iA', new THREE.InstancedBufferAttribute(new Float32Array(a), 4));
-    g.setAttribute('iB', new THREE.InstancedBufferAttribute(new Float32Array(b), 2));
-    g.instanceCount = a.length / 4;
-    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
-      const here = i === 0 && j === 0;
-      const tile = here ? g : new THREE.InstancedBufferGeometry().copy(g);
-      if (!here) tile.instanceCount = Math.round(g.instanceCount * 0.25);
-      tile.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1.5);
-      const mesh = add(tile, bladeVertex, bladeFragment, { uTile: { value: new THREE.Vector4(i === 0 ? 1 : -1, j === 0 ? 1 : -1, 2 * i, 2 * j) } }, { side: THREE.DoubleSide });
-      mesh.position.set(2 * i, 0, 2 * j);
-      mesh.frustumCulled = true;
+    // In squares, so that what is out of view costs nothing.
+    const cells = 5;
+    const chunks = Array.from({ length: cells * cells }, () => ({ a: [] as number[], b: [] as number[] }));
+    const cell = (t: number): number => Math.min(cells - 1, Math.floor(((t + 1) / 2) * cells));
+    for (let k = 0; k < a.length / 4; k++) {
+      const chunk = chunks[cell(a[k * 4 + 1]!) * cells + cell(a[k * 4]!)]!;
+      chunk.a.push(...a.slice(k * 4, k * 4 + 4));
+      chunk.b.push(...b.slice(k * 2, k * 2 + 2));
     }
+    chunks.forEach((chunk, c) => {
+      if (chunk.a.length === 0) return;
+      const x = ((c % cells) + 0.5) * (2 / cells) - 1;
+      const z = (Math.floor(c / cells) + 0.5) * (2 / cells) - 1;
+      const full = new THREE.InstancedBufferGeometry().copy(g);
+      full.setAttribute('iA', new THREE.InstancedBufferAttribute(new Float32Array(chunk.a), 4));
+      full.setAttribute('iB', new THREE.InstancedBufferAttribute(new Float32Array(chunk.b), 2));
+      full.instanceCount = chunk.a.length / 4;
+      full.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.05, 0), 1.6 / cells + 0.06);
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+        const here = i === 0 && j === 0;
+        const [mx, mz] = [i === 0 ? x : 2 * i - x, j === 0 ? z : 2 * j - z];
+        if (Math.max(Math.abs(mx), Math.abs(mz)) > 2.2) continue;
+        const tile = here ? full : full.clone();
+        tile.boundingSphere = full.boundingSphere;
+        if (!here) tile.instanceCount = Math.round(full.instanceCount * 0.22);
+        const mesh = add(tile, bladeVertex, bladeFragment, { uTile: { value: new THREE.Vector4(i === 0 ? 1 : -1, j === 0 ? 1 : -1, 2 * i, 2 * j) } }, { side: THREE.DoubleSide });
+        mesh.position.set(mx, 0, mz);
+        mesh.frustumCulled = true;
+        // Before the ground, whose costly shader then skips what moss hides.
+        mesh.renderOrder = -1;
+      }
+    });
   }
 
   private litter(add: (g: THREE.BufferGeometry, v: string, f: string, own?: Uniforms, more?: Partial<THREE.ShaderMaterialParameters>) => THREE.Mesh, detail: number): void {
@@ -809,7 +875,7 @@ export class World {
       }
     }
     const color = (r: number, g: number, b: number): THREE.IUniform => ({ value: new THREE.Vector3(r, g, b) });
-    add(mergeGeometries(fronds)!, plainVertex, plantFragment, { uTint: color(0.022, 0.07, 0.018), uTint2: color(0.06, 0.13, 0.03), uLeaf: { value: 1 } }, { side: THREE.DoubleSide });
+    add(mergeGeometries(fronds)!, plainVertex, plantFragment, { uTint: color(0.022, 0.07, 0.018), uTint2: color(0.06, 0.13, 0.03), uGlow: { value: 0 }, uLeaf: { value: 1 } }, { side: THREE.DoubleSide });
 
     // Bonnet mushrooms on the branch.
     const caps: THREE.BufferGeometry[] = [];
@@ -820,8 +886,8 @@ export class World {
       caps.push(new THREE.LatheGeometry(cap, 18).scale(s * 0.62, s * 0.75, s * 0.62).translate(x, y + s * 1.05, z));
       stems.push(new THREE.CylinderGeometry(s * 0.055, s * 0.08, s * 1.7, 7, 1, true).translate(x, y + s * 0.85, z));
     }
-    add(mergeGeometries(caps)!, plainVertex, plantFragment, { uTint: color(0.42, 0.27, 0.16), uTint2: color(0.6, 0.45, 0.31), uLeaf: { value: 0.8 } }, { side: THREE.DoubleSide });
-    add(mergeGeometries(stems)!, plainVertex, plantFragment, { uTint: color(0.4, 0.33, 0.25), uTint2: color(0.55, 0.48, 0.38), uLeaf: { value: 0.5 } }, { side: THREE.DoubleSide });
+    add(mergeGeometries(caps)!, plainVertex, plantFragment, { uTint: color(0.42, 0.27, 0.16), uTint2: color(0.6, 0.45, 0.31), uGlow: { value: 1 }, uLeaf: { value: 0.8 } }, { side: THREE.DoubleSide });
+    add(mergeGeometries(stems)!, plainVertex, plantFragment, { uTint: color(0.4, 0.33, 0.25), uTint2: color(0.55, 0.48, 0.38), uGlow: { value: 0.45 }, uLeaf: { value: 0.5 } }, { side: THREE.DoubleSide });
   }
 
   /** Mushrooms and ferns shade the ground too. Returns how many blots they take. */
@@ -846,6 +912,7 @@ export class World {
     s.tEnv!.value = this.sim.env;
     s.tOsc!.value = this.sim.osc;
     s.uTime!.value = time;
+    this.rain.visible = (s.uRain!.value as number) > 0.01;
 
     const count = KINDS.map(() => 0);
     const occ = this.sim.occluders.geometry.attributes.position as THREE.BufferAttribute;
@@ -866,6 +933,7 @@ export class World {
         if (shades < 1400) occ.setXYZ(shades++, h.x, h.z, size * 0.5 * grow * (1 - wither));
       }
     }
+    for (const r of [0.05, 0.035]) occ.setXYZ(shades++, this.snail.x, this.snail.z, r * 1.6);
     for (let k = shades; k < 1400; k++) occ.setXYZ(k, 9, 9, 0);
     occ.needsUpdate = true;
     this.bodies.forEach((body, k) => {

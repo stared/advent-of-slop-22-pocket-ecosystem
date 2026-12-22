@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import './style.css';
 import { BURST, Life } from './life';
 import { Post } from './post';
-import { Sim } from './sim';
+import { GRAZE, Sim } from './sim';
 import { Sound } from './sound';
 import { Terrain } from './terrain';
 import { Panel } from './ui';
@@ -39,9 +39,9 @@ const start = (): void => {
   const camera = new THREE.PerspectiveCamera(27, 1, 0.1, 60);
 
   // View
-  const view = { turn: 0.35, tilt: 0.72, far: 2.05, x: -0.08, z: 0.02 };
+  const view = { turn: 0.35, tilt: 0.52, far: 1.95, x: -0.08, z: 0.02 };
   const goal = { ...view };
-  let scale = Math.min(devicePixelRatio, small ? 1.5 : 1.75);
+  let scale = Math.min(devicePixelRatio, 1.5);
   const resize = (): void => {
     const w = innerWidth;
     const h = innerHeight;
@@ -195,13 +195,29 @@ const start = (): void => {
     const dusk = 1 - Math.min(1, rise * 1.6);
     const strength = 0.25 + 0.75 * edge;
     color('uSunCol', day, [0.32, 0.42, 0.66], [2.9, 1.4, 0.6], [2.35, 2.0, 1.5], dusk);
-    (world.shared.uSunCol!.value as THREE.Color).multiplyScalar(strength);
+    (world.shared.uSunCol!.value as THREE.Color).multiplyScalar(strength * (1 - 0.72 * rain));
     color('uSkyCol', day, [0.1, 0.15, 0.24], [0.28, 0.27, 0.35], [0.26, 0.33, 0.35], dusk);
     color('uGroundCol', day, [0.03, 0.045, 0.05], [0.12, 0.08, 0.06], [0.1, 0.11, 0.07], dusk);
     color('uFog', day, [0.018, 0.034, 0.042], [0.12, 0.075, 0.06], [0.06, 0.09, 0.072], dusk);
     color('uTop', day, [0.012, 0.024, 0.04], [0.07, 0.07, 0.085], [0.035, 0.06, 0.046], dusk);
     world.shared.uNight!.value = 1 - day;
     sim.day = day * edge;
+  };
+
+  // Weather: a shower every few minutes, which the ground remembers for a while.
+  let rain = 0;
+  let damp = 0;
+  let shower = params.has('rain') ? { from: 0, until: 1e9 } : { from: 110, until: 150 };
+  const weather = (dt: number): void => {
+    if (clock > shower.until) shower = { from: clock + 150 + Math.random() * 160, until: 0 };
+    if (shower.until === 0) shower.until = shower.from + 30 + Math.random() * 25;
+    const falling = clock > shower.from;
+    if (falling && rain === 0) panel.news('Rain. Bacteria will bloom, and slime after them.', 3.9);
+    rain = falling ? Math.min(1, rain + dt / 7) : Math.max(0, rain - dt / 9);
+    damp += ((rain > 0.2 ? 1 : 0) - damp) * (1 - Math.exp(-dt / (rain > 0.2 ? 9 : 45)));
+    world.shared.uRain!.value = rain * 0.9;
+    world.shared.uDamp!.value = sim.damp = damp;
+    sound.rain(rain);
   };
 
   let clock = 0;
@@ -228,7 +244,8 @@ const start = (): void => {
         if (s === null) return;
         life.observe(s.agents, s.share);
         panel.draw(life);
-        if (over !== null) panel.point(life, over.x, over.z);
+        if (over !== null && Math.hypot(over.x - world.snail.x, over.z - world.snail.z) < 0.07) panel.snail();
+        else if (over !== null) panel.point(life, over.x, over.z);
       });
     }
   };
@@ -246,7 +263,7 @@ const start = (): void => {
     nextVisit = clock + 17;
     const sights = life.fruitings.filter((f) => f.age > 200 && f.age < BURST && Math.max(Math.abs(f.x), Math.abs(f.z)) < 0.65);
     const sight = goal.far > 1.7 ? sights[Math.floor(Math.random() * sights.length)] : undefined;
-    if (sight === undefined) Object.assign(goal, { x: -0.08, z: 0.02, far: 2.05, tilt: 0.72 });
+    if (sight === undefined) Object.assign(goal, { x: -0.08, z: 0.02, far: 1.95, tilt: 0.52 });
     else Object.assign(goal, { x: sight.x, z: sight.z, far: 0.8 + Math.random() * 0.4, tilt: 0.42 + Math.random() * 0.25 });
   };
 
@@ -273,9 +290,13 @@ const start = (): void => {
     post.fog.value.copy(world.shared.uFog!.value as THREE.Color);
     post.mist.value = far * 1.12;
     (world.shared.uCam!.value as THREE.Vector3).copy(camera.position);
+    const [mx, mz] = world.snail.mouth;
+    world.snail.update(dt, life, sim.warm.x, sim.warm.y, sim.warm.w);
+    sim.snail.set(world.snail.x, world.snail.z);
+    sim.graze[GRAZE - 1]!.set(world.snail.hide > 0.2 ? 9 : mx, mz, 0.022);
     sim.drawSkin(Math.exp(-dt * (9 + 30 * haste)));
     world.update(life, clock);
-    sim.light();
+    sim.light(clock);
     post.render(world.scene, camera, clock);
   };
 
@@ -286,11 +307,11 @@ const start = (): void => {
     const dt = Math.min(0.05, real);
     clock += dt;
     // Keep it smooth: first fewer pixels, then fewer steps when racing.
-    if (real < 0.3) slow += ((real > 0.03 ? 1 : 0) - slow) * 0.03;
+    if (real < 0.3) slow += ((real > 0.021 ? 1 : 0) - slow) * 0.025;
     if (slow > 0.6) {
       slow = 0;
       if (haste > 0.3 && most > 3) most--;
-      else if (scale > 0.8) {
+      else if (haste < 0.05 && scale > 0.8) {
         scale *= 0.85;
         resize();
       }
@@ -311,6 +332,7 @@ const start = (): void => {
     const steps = Math.min(most, Math.floor(owed));
     owed = Math.min(1, owed - steps);
     if (steps > 0) advance(steps);
+    weather(dt);
     shine();
     sound.breathe(clock * 0.55, haste);
     draw(dt);
@@ -349,7 +371,7 @@ const start = (): void => {
     requestAnimationFrame(frame);
   };
   void grow();
-  if (params.has('debug')) Object.assign(window, { jar: { sim, life, view, goal, screen: (x: number, z: number) => { const v = new THREE.Vector3(x, terrain.height(x, z), z).project(camera); return [((v.x + 1) / 2) * innerWidth, ((1 - v.y) / 2) * innerHeight]; }, stats: () => ({ scale, most, slow, steps: sim.steps }) } });
+  if (params.has('debug')) Object.assign(window, { jar: { sim, life, view, goal, world, post, renderer, terrain, screen: (x: number, z: number) => { const v = new THREE.Vector3(x, terrain.height(x, z), z).project(camera); return [((v.x + 1) / 2) * innerWidth, ((1 - v.y) / 2) * innerHeight]; }, stats: () => ({ scale, most, slow, steps: sim.steps }) } });
 };
 
 try {
