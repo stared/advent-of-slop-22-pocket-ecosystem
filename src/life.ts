@@ -1,5 +1,5 @@
 import { type Agent, BINS, GATHER, type Sim, DROP } from './sim';
-import { GENERA, type Genome, TAU, genus } from './strains';
+import { type Genome, NAMES, TAU, genus } from './strains';
 import { type Terrain, WATER } from './terrain';
 
 /** A fruiting body cluster: sporangia of one strain, from the first pale bulge to the empty stalks. */
@@ -51,6 +51,8 @@ const DRIFT: [keyof Genome, string, string][] = [
   ['reach', 'more far-sighted', 'closer-knit'], ['turn', 'more winding', 'straighter'],
 ];
 
+export type Place = { x: number; z: number; genus: number };
+
 export class Life {
   readonly fruitings: Fruiting[] = [];
   readonly spores: Spore[] = [];
@@ -62,10 +64,10 @@ export class Life {
   readonly mean: [number, number, number, number] = [0.5, 0.25, 0.5, 0.4];
   readonly spread: [number, number, number, number] = [0.2, 0.2, 0.2, 0.2];
   /** What changed in the patch, in a sentence. */
-  onNews: (text: string, tag: number) => void = () => {};
+  onNews: (text: string, places: Place[]) => void = () => {};
   onEvent: (kind: 'fruit' | 'burst' | 'land', tag: number, x: number) => void = () => {};
   private bank: Genome[] = [];
-  private gathers: { x: number; z: number; tag: number; left: number }[] = [];
+  private gathers: { x: number; z: number; tag: number; left: number; apart?: boolean }[] = [];
   private nextDrop = 300;
   private seen = 0;
   private readonly held = new Float32Array(8).fill(0.125);
@@ -78,9 +80,8 @@ export class Life {
   private offered = -1;
   private leader = -1;
   // The opening is for looking.
-  private quiet = 70;
-  private hunting = false;
-  private fast = false;
+  private quiet = performance.now() + 32_000;
+  private nextSplit = 12;
   private stride = 1;
 
   constructor(private readonly sim: Sim, private readonly terrain: Terrain) {
@@ -116,8 +117,24 @@ export class Life {
     this.sim.sow({ x, z, r: 0.014, chance: Math.min(0.05, wanted / empty / 10), genome }, 10);
   }
 
+  /** The thickest colony of a genus, of those that pass a test, or null. */
+  colony(k: number, fits: (x: number, z: number) => boolean = () => true): Place | null {
+    const kin = this.agents.filter((a) => genus(a.tag) === k);
+    let best: Agent | null = null;
+    let most = 0;
+    for (const a of kin) {
+      if (!fits(a.x, a.z)) continue;
+      const n = kin.reduce((c, b) => c + (Math.abs(a.x - b.x) < 0.06 && Math.abs(a.z - b.z) < 0.06 ? 1 : 0), 0);
+      if (n > most) [most, best] = [n, a];
+    }
+    return best === null ? null : { x: best.x, z: best.z, genus: k };
+  }
+
+  /** The share of each genus, smoothed. */
+  get shares(): Float32Array { return this.held; }
+
   /** Where strangers press on each other most, near the middle of the patch, or null at peace. */
-  front(): { x: number; z: number } | null {
+  front(): Agent | null {
     const near = this.agents.filter((a) => Math.hypot(a.x, a.z) < 0.6);
     let best: Agent | null = null;
     let most = 2;
@@ -129,33 +146,34 @@ export class Life {
     return best;
   }
 
-  /** The patch now, to compare with later. */
-  snapshot(): Snapshot {
-    const n = Math.max(1, this.agents.length);
+  /** What lives around a place, to compare with later. */
+  snapshot(x: number, z: number, radius: number): Snapshot {
+    const near = this.agents.filter((a) => Math.hypot(a.x - x, a.z - z) < radius);
+    const n = Math.max(1, near.length);
     const genera = new Array<number>(8).fill(0);
-    for (const a of this.agents) genera[genus(a.tag)]! += 1 / n;
-    return { generation: this.generation, genera, genes: DRIFT.map(([gene]) => this.agents.reduce((s, a) => s + a[gene], 0) / n) };
+    for (const a of near) genera[genus(a.tag)]! += 1 / n;
+    return { generation: near.reduce((s, a) => s + a.generation, 0) / n, genera, genes: DRIFT.map(([gene]) => near.reduce((s, a) => s + a[gene], 0) / n) };
   }
 
-  /** What evolved since the snapshot, measured from the living, or null when too little time has passed. */
-  since(was: Snapshot): { text: string; tag: number } | null {
-    const now = this.snapshot();
+  /** What time did in the bubble, or null when too little of it has passed. */
+  since(was: Snapshot, x: number, z: number, radius: number): { text: string; places: Place[] } | null {
+    const now = this.snapshot(x, z, radius);
     const passed = Math.round(now.generation - was.generation);
-    if (passed < 2) return null;
-    const drift = DRIFT.map(([, more, less], k) => ({ d: now.genes[k]! - was.genes[k]!, more, less }))
-      .filter(({ d }) => Math.abs(d) > 0.035)
-      .sort((a, b) => Math.abs(b.d) - Math.abs(a.d))
-      .slice(0, 2)
-      .map(({ d, more, less }) => (d > 0 ? more : less));
     const change = now.genera.map((v, k) => v - was.genera[k]!);
     const up = change.indexOf(Math.max(...change));
     const down = change.indexOf(Math.min(...change));
-    const percent = (v: number): string => `${Math.round(v * 100)}%`;
-    const body = drift.length > 0 ? ` Slime grew ${drift.join(' and ')}.` : ' Its nature held.';
-    const [who, verb] = change[up]! >= -change[down]! ? [up, 'rose'] : [down, 'fell'];
-    // Let it be read before the next piece of news.
-    this.quiet = Math.max(this.quiet, 40);
-    return { text: `${passed} generations passed.${body} ${GENERA[who]} ${verb} from ${percent(was.genera[who]!)} to ${percent(now.genera[who]!)}.`, tag: (who / 8) * TAU };
+    const drift = DRIFT.map(([, more, less], k) => ({ d: now.genes[k]! - was.genes[k]!, more, less })).sort((a, b) => Math.abs(b.d) - Math.abs(a.d))[0]!;
+    const who = now.genera.indexOf(Math.max(...now.genera));
+    if (now.genera[who] === 0) return null;
+    this.quiet = performance.now() + 16_000;
+    const inside = (k: number): Place[] => {
+      const at = this.colony(k, (px, pz) => Math.hypot(px - x, pz - z) < radius);
+      return at === null ? [] : [at];
+    };
+    const span = passed >= 2 ? `${passed} generations passed inside the bubble` : 'Time ran ahead inside the bubble';
+    if (change[up]! > 0.12 && change[down]! < -0.12) return { text: `${span}. ${NAMES[up]} took ground from ${NAMES[down]}.`, places: [...inside(up), ...inside(down)] };
+    if (passed >= 2 && Math.abs(drift.d) > 0.05) return { text: `${span}. Slime there grew ${drift.d > 0 ? drift.more : drift.less}.`, places: [] };
+    return { text: `${span}. ${NAMES[who]} still holds it.`, places: inside(who) };
   }
 
   /** Reads the population every so often: strains, history, and where to fruit. */
@@ -191,7 +209,7 @@ export class Life {
     for (let k = 0; k < BINS; k++) {
       let near = 0;
       for (let d = -1; d < 4; d++) near += bins[(k * 3 + d + 48) % 48]!;
-      const target = Math.max(0, near - 0.12) * 6;
+      const target = Math.max(0, near - 0.18) * 6;
       this.sim.blight[k]! += (target - this.sim.blight[k]!) * 0.012;
     }
 
@@ -206,10 +224,19 @@ export class Life {
         break;
       }
     }
+    if (--this.nextSplit < 0) {
+      this.nextSplit = between(16, 30);
+      const k = Math.random() < 0.65 ? 3 : 1;
+      if (this.held[k]! > 0.06) {
+        const at = this.split(k);
+        if (at !== null && performance.now() > this.quiet) this.tell(`${NAMES[k]} is pinching in two.`, [at]);
+      }
+    }
     // A wind-blown stranger, when the dish has grown too uniform or too empty.
     const diversity = 1 / bins.reduce((s, v) => s + v * v, 1e-6);
-    if (this.spores.length < 200 && (Math.random() < 0.012 || (diversity < 3.5 && Math.random() < 0.08) || (share < 0.05 && Math.random() < 0.5))) {
-      const genome = Math.random() < 0.5 ? randomGenome(Math.random() * TAU) : { ...this.bank[Math.floor(Math.random() * this.bank.length)]! };
+    if (this.spores.length < 200 && (Math.random() < 0.012 || (this.held.some((v) => v < 0.02) && Math.random() < 0.05) || (diversity < 3.5 && Math.random() < 0.08) || (share < 0.05 && Math.random() < 0.5))) {
+      // Mostly of a kind that is missing here.
+      const genome = randomGenome(((Math.random() < 0.8 ? this.held.indexOf(Math.min(...this.held)) : Math.floor(Math.random() * 8)) / 8) * TAU);
       const [tx, tz] = this.land();
       this.spores.push({ x: -1.1, y: 0.7, z: between(-0.6, 0.6), tx, tz, age: 0, life: 260, genome, fertile: true, seed: Math.random() * 9 });
     }
@@ -222,48 +249,58 @@ export class Life {
       this.held[k]! += (now[k]! - this.held[k]!) * 0.08;
       this.handful[k]! *= 0.92;
     }
-    if (--this.quiet > 0) return;
-    const say = (text: string, k: number): void => {
-      this.quiet = 45;
-      this.onNews(text, (k / 8) * TAU);
-    };
+    if (performance.now() < this.quiet) return;
     for (const k of this.sown) {
       if (this.held[k]! < 0.14) continue;
       this.sown.delete(k);
       this.gone[k] = false;
-      return say(`The ${GENERA[k]} you sowed has made it: ${Math.round(this.held[k]! * 100)}% of all slime here.`, k);
+      return this.tell(`The ${NAMES[k]} you sowed has made it: now ${Math.round(this.held[k]! * 100)}% of all slime.`, [k]);
     }
     for (let k = 0; k < 8; k++) {
       const share = this.held[k]!;
       if (!this.gone[k] && share < 0.004) {
         this.gone[k] = true;
         this.offered = k;
-        return say(`${GENERA[k]} has died out. ${matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click'} to sow it again.`, k);
+        return this.tell(`${NAMES[k]} has died out. ${matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click'} the ground to sow it again.`, []);
       }
       if (this.gone[k] && share > 0.03) {
         this.gone[k] = false;
-        return say(`${GENERA[k]} is back, grown from a spore.`, k);
+        return this.tell(`${NAMES[k]} is back, grown from a spore.`, [k]);
       }
     }
     const lead = this.held.indexOf(Math.max(...this.held));
-    if (lead !== this.leader && this.held[lead]! > 0.26) {
+    if (lead !== this.leader && this.held[lead]! > 0.24) {
       const before = this.leader;
       this.leader = lead;
-      return before < 0 ? undefined : say(`${GENERA[lead]} has overtaken ${GENERA[before]}.`, lead);
+      if (before >= 0) return this.tell(`${NAMES[lead]} is now the most common, ahead of ${NAMES[before]}.`, [lead]);
     }
-    const [speed, aggression] = this.mean;
-    if (!this.hunting && aggression > 0.42) {
-      this.hunting = true;
-      return say('Hunters are winning. Look for bumpy skin.', lead);
+    if (Math.random() < 0.12) {
+      const a = this.front();
+      const foes = a === null ? [] : agents.filter((b) => Math.hypot(a.x - b.x, a.z - b.z) < 0.06 && genus(b.tag) !== genus(a.tag));
+      if (a !== null && foes.length > 2) {
+        const b = foes.sort((p, q) => Math.hypot(p.x - a.x, p.z - a.z) - Math.hypot(q.x - a.x, q.z - a.z))[0]!;
+        const [strong, weak] = a.aggression > b.aggression ? [a, b] : [b, a];
+        return this.tell(`${NAMES[genus(strong.tag)]} is attacking ${NAMES[genus(weak.tag)]}. See the froth between them.`, [
+          { x: strong.x, z: strong.z, genus: genus(strong.tag) }, { x: weak.x, z: weak.z, genus: genus(weak.tag) }]);
+      }
     }
-    if (this.hunting && aggression < 0.28) {
-      this.hunting = false;
-      return say('Peace pays again: with less to hunt, such skin is a waste.', lead);
-    }
-    if (!this.fast && speed > 0.75) {
-      this.fast = true;
-      say('Generation by generation, slime here has grown quicker.', lead);
-    }
+    const folds = agents.filter((a) => genus(a.tag) === 7);
+    if (Math.random() < 0.04 && folds.length > 60 && folds.filter((a) => a.energy < 0.24).length > folds.length * 0.5) this.tell('Olive fold has run out of food and fallen asleep.', [7]);
+  }
+
+  /** Says something about a genus, at a place, or wherever most of it is. */
+  private tell(text: string, about: (number | Place)[]): void {
+    this.quiet = performance.now() + 22_000;
+    this.onNews(text, about.map((a) => (typeof a === 'number' ? this.colony(a, (x, z) => Math.hypot(x, z) < 0.75) ?? this.colony(a) : a)).filter((a) => a !== null));
+  }
+
+  /** A large colony pinches in two: its halves are drawn apart until nothing joins them. */
+  split(k: number): Place | null {
+    const at = this.colony(k);
+    if (at === null || this.gathers.length > GATHER - 2) return null;
+    const an = Math.random() * TAU;
+    for (const side of [1, -1]) this.gathers.push({ x: at.x + side * 0.1 * Math.cos(an), z: at.z + side * 0.1 * Math.sin(an), tag: (k / 8) * TAU, left: 190, apart: true });
+    return at;
   }
 
   private fruit(a: Agent, kin: Agent[]): void {
@@ -291,6 +328,7 @@ export class Life {
     this.fruitings.push({ genome: { ...a }, genus: kind, x, z, age: 0, burst: false, heads });
     this.gathers.push({ x, z, tag: a.tag, left: 300 });
     this.onEvent('fruit', a.tag, x);
+    if (performance.now() > this.quiet && Math.hypot(x, z) < 0.8) this.tell(`${NAMES[kind]} is starving here, so it gathers to climb and fruit.`, [{ x, z, genus: kind }]);
   }
 
   private burst(f: Fruiting): void {
@@ -308,6 +346,7 @@ export class Life {
       });
     }
     this.onEvent('burst', f.genome.tag, f.x);
+    if (performance.now() > this.quiet && Math.hypot(f.x, f.z) < 0.8) this.tell(`${NAMES[f.genus]} has burst. Its spores drift off to mate and start new colonies.`, [{ x: f.x, z: f.z, genus: f.genus }]);
   }
 
   /** Sows spores by hand, of the genus that is rarest now. Returns its tag, or null over water. */
@@ -334,23 +373,26 @@ export class Life {
     return genome.tag;
   }
 
-  /** `dt` is in simulation steps. */
-  update(dt: number, warmX: number, warmZ: number, warm: number): void {
+  /** `dt` is in simulation steps, and `flow` tells which part of it passes at a place. */
+  update(all: number, warmX: number, warmZ: number, warm: number, flow: (x: number, z: number) => number = () => 1): void {
+    let dt = all;
     for (const f of this.fruitings) {
+      dt = all * flow(f.x, f.z);
       f.age += dt * (1 + 1.5 * warm * Math.exp(-((f.x - warmX) ** 2 + (f.z - warmZ) ** 2) / 0.04));
       if (!f.burst && f.age > BURST) this.burst(f);
     }
     for (let k = this.fruitings.length - 1; k >= 0; k--) if (this.fruitings[k]!.age > GONE) this.fruitings.splice(k, 1);
 
-    for (const g of this.gathers) g.left -= dt;
+    for (const g of this.gathers) g.left -= all * flow(g.x, g.z);
     this.gathers = this.gathers.filter((g) => g.left > 0).slice(-GATHER);
     for (let k = 0; k < GATHER; k++) {
       const g = this.gathers[k];
-      this.sim.gather[k]!.set(g?.x ?? 0, g?.z ?? 0, g?.tag ?? 0, g === undefined ? 0 : 0.13);
+      this.sim.gather[k]!.set(g?.x ?? 0, g?.z ?? 0, g?.tag ?? 0, g === undefined ? 0 : g.apart ? -0.1 : 0.13);
     }
 
     for (let k = this.spores.length - 1; k >= 0; k--) {
       const s = this.spores[k]!;
+      dt = all * flow(s.x, s.z);
       s.age += dt;
       if (s.age < 0) continue;
       const t = s.age / s.life;
@@ -364,16 +406,17 @@ export class Life {
       // Sown by hand, they come with crumbs, as growers sow Physarum on oat flakes.
       if (s.sown) this.sim.drop[1 + Math.floor(Math.random() * (DROP - 1))]!.set(s.x, s.z, 0.045, 0.5);
       if (s.fertile) {
-        this.germinate(s.genome, s.x, s.z, s.sown ? 600 : 160);
+        this.germinate(s.genome, s.x, s.z, s.sown ? 700 : 300);
         this.onEvent('land', s.genome.tag, s.x);
       }
       this.spores.splice(k, 1);
     }
 
+    dt = all * flow(warmX, warmZ);
     // Bacteria thrive in the warmth, and slime comes for them.
     if (warm > 0.2 && Math.random() < 0.12 * dt) this.sim.drop[0]!.set(warmX, warmZ, 0.05, 0.09 * warm);
 
-    this.nextDrop -= dt;
+    this.nextDrop -= all * flow(9, 9);
     if (this.nextDrop < 0) {
       this.nextDrop = between(160, 420);
       const [x, z] = this.land();

@@ -10,16 +10,69 @@ import { type Terrain, WATER } from './terrain';
 const slimeGlsl = /* glsl */ `
 uniform sampler2D tTrail, tTraits, tEnv, tOsc, tSurface, tHabitat;
 uniform vec4 uMean, uSpread;
+// The body of each genus: mass that does not show, gain, how flat, height.
+const vec4 BODY[8] = vec4[8](
+  vec4(0.05, 1.0, 0.70, 1.0), vec4(0.02, 1.3, 0.45, 0.62), vec4(0.10, 1.6, 0.85, 0.7), vec4(0.12, 0.9, 0.62, 2.3),
+  vec4(0.10, 1.7, 0.95, 0.75), vec4(0.10, 1.2, 0.75, 1.25), vec4(0.08, 1.3, 0.8, 0.9), vec4(0.05, 1.0, 0.6, 1.35));
+/** Of what lives here, how much is of one kind: strangers leave a furrow between them. */
+float oneKind(vec4 t) {
+  if (t.x < 1e-3) return 1.0;
+  float c = float(genusOf(atan(t.z, t.y))) * TAU / 8.0;
+  return smoothstep(0.84, 0.965, dot(t.yz, vec2(cos(c), sin(c))) / t.x);
+}
+/** Distance to the nearest wall between cells of a jittered grid. */
+float foam(vec2 p) {
+  vec2 id = floor(p), f = p - id;
+  float d1 = 9.0, d2 = 9.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 q = vec2(i, j);
+    float d = length(q + 0.1 + 0.8 * vec2(hash21(id + q), hash21(id + q + 57.0)) - f);
+    if (d < d1) { d2 = d1; d1 = d; } else d2 = min(d2, d);
+  }
+  return d2 - d1;
+}
+/** Domes of many sizes, each grown to a share of its full size. */
+float cushions(vec2 p, float grown) {
+  vec2 id = floor(p), f = p - id;
+  float h = 0.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 q = vec2(i, j);
+    float own = hash21(id + q + 13.0), r = (0.3 + 0.35 * own) * smoothstep(0.25 * own, 0.45 + 0.4 * own, grown);
+    float d = length(q + 0.2 + 0.6 * vec2(hash21(id + q), hash21(id + q + 57.0)) - f) / max(r, 1e-3);
+    if (d < 1.0) h = max(h, sqrt(1.0 - d * d) * (0.55 + 0.45 * own) * smoothstep(0.0, 0.2, r));
+  }
+  return h;
+}
 float thick(vec2 uv) {
-  float m = textureLod(tTrail, uv, 0.0).x;
+  vec4 t = textureLod(tTrail, uv, 0.0);
+  float m = t.x;
   if (m < 0.012) return 0.0;
-  // No margin is even: it advances in lobes, and the body swells and thins along its way.
+  int kind = genusOf(atan(t.z, t.y));
+  vec4 B = BODY[kind];
   vec2 p = uv * 2.0 - 1.0;
-  float lobes = vnoise(p * 34.0 + 1.6 * vnoise(p * 13.0)), fringe = vnoise(p * 105.0 + 9.0);
-  float body = pow(1.0 - exp(-max(m - 0.05 - 0.3 * lobes * lobes - 0.16 * fringe, 0.0)), 0.7) * (0.74 + 0.5 * vnoise(p * 21.0 + 40.0));
-  // Ahead of the margin spreads a thin film, frayed like a wet edge.
-  body = max(body, 0.13 * smoothstep(0.03, 0.3, m * (0.45 + 1.1 * lobes)));
-  return body * (1.0 + 0.22 * textureLod(tOsc, uv, 0.0).x);
+  float body;
+  if (kind == 2) {
+    // Lace: strands between holes, the walls of a foam.
+    float d = foam(p * 38.0 + 0.5 * vnoise(p * 60.0));
+    body = smoothstep(0.05, 0.45, m) * (0.9 * smoothstep(0.24, 0.05, d) + 0.05);
+  } else if (kind == 3) {
+    // Cushions: round and apart, as large as what feeds them.
+    body = cushions(p * 23.0, smoothstep(0.02, 0.9, m));
+  } else if (kind == 4) {
+    // Threads: many, fine, side by side, and here and there they join.
+    vec2 q = p * 17.0 + 1.3 * vec2(vnoise(p * 9.0), vnoise(p * 9.0 + 30.0));
+    float a = abs(vnoise(q) - 0.5), c = abs(vnoise(q * 1.6 + 20.0) - 0.5), e = abs(vnoise(q * 2.3 + 50.0) - 0.5);
+    body = smoothstep(0.03, 0.4, m) * max(max(smoothstep(0.045, 0.0, a), 0.85 * smoothstep(0.06, 0.0, c)), 0.6 * smoothstep(0.075, 0.0, e));
+  } else {
+    // No margin is even: it advances in lobes, and the body swells and thins along its way.
+    float lobes = vnoise(p * 34.0 + 1.6 * vnoise(p * 13.0)), fringe = vnoise(p * 105.0 + 9.0);
+    body = pow(1.0 - exp(-B.y * max(m - B.x - 0.3 * lobes * lobes - 0.16 * fringe, 0.0)), B.z) * (0.74 + 0.5 * vnoise(p * 21.0 + 40.0));
+    // Ahead of the margin spreads a thin film, frayed like a wet edge.
+    body = max(body, 0.13 * smoothstep(0.03, 0.3, m * (0.45 + 1.1 * lobes)));
+  }
+  vec4 wave = textureLod(tOsc, uv, 0.0);
+  // Coils squeeze hard, so that beads run along them.
+  return body * mix(0.45, 1.0, oneKind(t)) * (1.0 + (kind == 5 ? 0.42 : 0.2) * wave.x) * (1.0 + 0.5 * wave.z);
 }
 /** How a strain differs from the rest of the patch, 0..1 each: speed, aggression, appetite, reach. */
 vec4 build(vec2 uv) {
@@ -38,20 +91,34 @@ float papillae(vec2 p) {
   }
   return h;
 }
-/** The body plan: hunters grow papillae, the slow and thrifty wrinkle, the ravenous swell. */
+/** Each genus has a skin of its own; hunters of any genus also grow papillae. */
 float bodyRelief(vec2 uv, vec4 b) {
-  vec2 p = uv * 2.0 - 1.0;
+  vec4 t = textureLod(tTrail, uv, 0.0);
   float T = thick(uv);
-  float h = 0.0165 * T * (0.75 + 0.7 * b.z);
-  float hunter = smoothstep(0.52, 0.85, b.y), slow = smoothstep(0.45, 0.15, b.x);
-  if (hunter > 0.0 && T > 0.05) h += 0.0065 * hunter * smoothstep(0.15, 0.7, T) * papillae(p * 62.0);
-  if (slow > 0.0 && T > 0.05) h += 0.0034 * slow * smoothstep(0.1, 0.6, T) * (abs(vnoise(p * 75.0) - 0.5) + abs(vnoise(p * 130.0) - 0.5) * 0.5 - 0.3);
-  // Raised veins branch over every body.
-  if (T > 0.08) {
-    vec2 q = p * 46.0 + 1.8 * vec2(vnoise(p * 24.0), vnoise(p * 24.0 + 17.0));
-    float vein = 1.0 - abs(2.0 * vnoise(q) - 1.0);
-    h += 0.0036 * T * vein * vein * vein;
+  if (T < 0.01) return 0.0;
+  vec2 p = uv * 2.0 - 1.0;
+  int kind = genusOf(atan(t.z, t.y));
+  float h = 0.0165 * T * BODY[kind].w * (0.85 + 0.4 * b.z);
+  float on = smoothstep(0.08, 0.6, T);
+  if (kind < 2) {
+    // Raised veins, dense and branching over the net, spread like the ribs of a leaf over the fan.
+    float f = kind == 0 ? 46.0 : 30.0;
+    vec2 q = p * f + 1.8 * vec2(vnoise(p * 24.0), vnoise(p * 24.0 + 17.0));
+    float vein = 1.0 - abs(2.0 * vnoise(q) - 1.0), twig = 1.0 - abs(2.0 * vnoise(q * 2.3 + 8.0) - 1.0);
+    h += (kind == 0 ? 0.0036 : 0.0062) * on * vein * vein * vein + 0.002 * on * twig * twig * twig;
+  } else if (kind == 2) h += 0.0042 * on * papillae(p * 105.0);
+  else if (kind == 5) {
+    h += 0.0025 * on * papillae(p * 78.0);
+  } else if (kind == 6) {
+    // Little pillars stand all over it.
+    float pillar = papillae(p * 84.0);
+    h += 0.014 * on * pillar * pillar * pillar;
+  } else if (kind == 7) {
+    vec2 q = p * 40.0 + 1.4 * vec2(vnoise(p * 31.0), vnoise(p * 31.0 + 9.0));
+    h += 0.011 * on * (sqrt(abs(2.0 * vnoise(q) - 1.0)) - 0.35);
   }
+  float hunter = smoothstep(0.6, 0.9, b.y);
+  if (hunter > 0.0 && kind != 6) h += 0.005 * hunter * on * papillae(p * 62.0);
   return h;
 }
 float relief(vec2 uv, vec4 b) { return textureLod(tSurface, uv, 0.0).x + bodyRelief(uv, b); }
@@ -81,6 +148,7 @@ in vec3 vP;
 out vec4 o;
 uniform float uTime, uNight;
 uniform sampler2D tContact;
+uniform vec3 uLit;
 
 /** The bare ground at a point: colour, and how wet it is. */
 vec4 substrate(vec2 at, vec2 lay, float y, float fine) {
@@ -160,9 +228,9 @@ void main() {
   float glaze = smoothstep(0.1, 0.8, en.y) * (1.0 - cover);
   alb *= 1.0 - 0.3 * glaze;
 
-  vec3 hue = strainColor(atan(tr.z, tr.y));
-  float pure = smoothstep(0.35, 0.85, length(tr.yz) / max(tr.x, 1e-4));
-  hue = mix(vec3(0.09, 0.045, 0.03), hue, pure);
+  vec3 hue;
+  float pure = 0.35 + 0.65 * oneKind(tr);
+  hue = mix(vec3(0.09, 0.045, 0.03), strainColor(float(genusOf(atan(tr.z, tr.y))) * TAU / 8.0), pure);
   // Never one flat colour: pigment gathers in some places and thins out in others.
   float pigment = vnoise(vP.xz * 17.0 + 3.0) * 0.6 + vnoise(vP.xz * 52.0) * 0.4;
   hue = mix(hue * vec3(0.66, 0.56, 0.5), mix(hue, vec3(0.8, 0.72, 0.55), 0.16), smoothstep(0.2, 0.75, pigment));
@@ -233,9 +301,12 @@ void main() {
     gel += (1.0 - 0.65 * slow) * (1.0 - 0.85 * crust) * sun * (0.6 * ggx(n, v, uSunDir, 0.17) + 0.5 * ggx(n, v, uSunDir, 0.36));
     col = mix(dry, gel, cover);
   }
-  col += hue * cover * os.z * 0.7;
+  col += hue * cover * os.z * 0.06;
+  // The kinds that are being talked about glow at their rims.
+  int mine = genusOf(atan(tr.z, tr.y));
+  if (uLit.z > 0.0 && (mine == int(uLit.x) || mine == int(uLit.y))) col += (hue + 0.06) * cover * uLit.z * (0.12 + 0.9 * pow(1.0 - max(dot(n, v), 0.0), 2.0));
   // Where strangers meet both sides die back, and the front froths: bubbles swell, crowd and burst.
-  float clash = smoothstep(0.03, 0.2, T) * smoothstep(0.85, 0.5, length(tr.yz) / max(tr.x, 1e-4)) * smoothstep(1.9, 0.9, away) * smoothstep(0.35, 0.65, tilt.y);
+  float clash = smoothstep(0.02, 0.12, T) * (1.0 - oneKind(tr)) * smoothstep(1.9, 0.9, away) * smoothstep(0.35, 0.65, tilt.y);
   if (clash > 0.01) {
     for (int layer = 0; layer < 2; layer++) {
       vec2 cp = vP.xz * (layer == 0 ? 95.0 : 190.0) + float(layer) * 7.3, ci = floor(cp);
@@ -279,7 +350,7 @@ void main() {
   float h = iA.z * (1.0 - 1.25 * smoothstep(0.02, 0.5, T));
   float c = cos(iA.w), s = sin(iA.w);
   float y = position.y;
-  float bend = iB.y * y * y + 0.05 * sin(uTime * 0.7 + iA.x * 9.0 + iA.y * 7.0) * y;
+  float bend = iB.y * y * y + (0.05 * sin(uTime * 0.7 + iA.x * 9.0 + iA.y * 7.0) + 0.5 * textureLod(tOsc, uv, 0.0).z) * y;
   vec2 side = vec2(position.x, position.z) * iA.z * 0.095 + vec2(bend * h, 0.0);
   vP = vec3(iA.x + c * side.x - s * side.y, textureLod(tSurface, uv, 0.0).x - 0.002 + h * y, iA.y + s * side.x + c * side.y);
   if (h < 0.001) vP.y -= 0.03;
@@ -696,7 +767,7 @@ export class World {
       uFog: u(new THREE.Color()), uTop: u(new THREE.Color()), uNight: u(0),
       tLight: u(sim.lightMap), tContact: u(null), tTrail: u(null), tTraits: u(null), uMean: u(new THREE.Vector4()), uSpread: u(new THREE.Vector4(1, 1, 1, 1)), tEnv: u(null), tOsc: u(null),
       tSurface: u(terrain.surfaceTexture), tHabitat: u(terrain.habitatTexture),
-      uWarm: u(sim.warm), uWarmPos: u(new THREE.Vector3()), uCam: u(new THREE.Vector3()), uTime: u(0), uScale: u(1000), uDamp: u(0), uRain: u(0),
+      uWarm: u(sim.warm), uWarmPos: u(new THREE.Vector3()), uCam: u(new THREE.Vector3()), uBubble: u(sim.bubble), uLit: u(new THREE.Vector3(-1, -1, 0)), uTime: u(0), uScale: u(1000), uDamp: u(0), uRain: u(0),
     };
     const add = (geometry: THREE.BufferGeometry, vertexShader: string, fragmentShader: string, own: Uniforms = {}, more: Partial<THREE.ShaderMaterialParameters> = {}): THREE.Mesh => {
       const material = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader, fragmentShader, uniforms: { ...this.shared, ...own }, ...more });

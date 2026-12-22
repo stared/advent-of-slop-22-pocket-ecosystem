@@ -10,6 +10,18 @@ export const PALETTE: [number, number, number][] = [
   [0.54, 0.54, 0.22], // Trichia, olive
 ];
 export const GENERA = ['Physarum', 'Leocarpus', 'Arcyria', 'Lycogala', 'Cribraria', 'Diachea', 'Ceratiomyxa', 'Trichia'];
+/** What everyone calls them here: a colour and a form, so that a name is enough to find one. */
+export const NAMES = ['Yellow net', 'Amber fan', 'Red lace', 'Pink cushion', 'Purple thread', 'Blue coil', 'Cream coral', 'Olive fold'];
+export const HABITS = [
+  'Spreads as a net of veins.',
+  'Advances as one broad sheet, in surges.',
+  'Knits a fine mesh over whatever it feeds on.',
+  'Sits in round cushions. A big colony pinches in two.',
+  'Sends out many fine threads, the fastest here.',
+  'Winds into curves, with beads of flow running along.',
+  'Branches like coral, away from where it has been.',
+  'Lies in thick folds. When hungry, it falls asleep until food returns.',
+];
 export const TAU = Math.PI * 2;
 
 /** All genes but the tag are in 0..1. */
@@ -37,26 +49,15 @@ export const strainRgb = (tag: number): [number, number, number] => {
   return [mix(0), mix(1), mix(2)];
 };
 
-const traits: { gene: keyof Genome; high: [string, string]; low: [string, string] }[] = [
-  { gene: 'speed', high: ['velox', 'quick'], low: ['tardum', 'slow and thrifty'] },
-  { gene: 'aggression', high: ['ferox', 'hunts other strains'], low: ['placidum', 'peaceful'] },
-  { gene: 'appetite', high: ['vorax', 'ravenous'], low: ['parcum', 'a sparing eater'] },
-  { gene: 'reach', high: ['vagans', 'senses far ahead'], low: ['densum', 'keeps close'] },
-  { gene: 'patience', high: ['grande', 'divides late'], low: ['fecundum', 'divides early'] },
-  { gene: 'turn', high: ['tortum', 'winding'], low: ['rectum', 'runs straight'] },
+const traits: { gene: keyof Genome; high: string; low: string }[] = [
+  { gene: 'speed', high: 'quicker', low: 'slower' },
+  { gene: 'aggression', high: 'fiercer', low: 'more peaceful' },
+  { gene: 'appetite', high: 'hungrier', low: 'more sparing' },
+  { gene: 'reach', high: 'more far-sighted', low: 'more short-sighted' },
 ];
 
-/** A name and a description from the genes in which a strain differs most from the rest of the patch. */
-export const describe = (g: Genome, rest: Genome): { name: string; traits: string } => {
-  const ranked = traits
-    .map((t) => ({ t, d: g[t.gene] - rest[t.gene] }))
-    .sort((a, b) => Math.abs(b.d) - Math.abs(a.d))
-    .map(({ t, d }) => (d > 0 ? t.high : t.low));
-  return {
-    name: `${GENERA[genus(g.tag)]} ${ranked[0]![0]}`,
-    traits: ranked
-      .slice(0, 3)
-      .map((r) => r[1])
-      .join(', '),
-  };
+/** The one gene in which a colony differs most from the rest of the patch, in words, or nothing if it is like the rest. */
+export const oddity = (g: Genome, rest: Genome): string => {
+  const { t, d } = traits.map((t) => ({ t, d: g[t.gene] - rest[t.gene] })).sort((a, b) => Math.abs(b.d) - Math.abs(a.d))[0]!;
+  return Math.abs(d) < 0.12 ? '' : d > 0 ? t.high : t.low;
 };

@@ -7,6 +7,9 @@ export class Post {
   readonly aperture = { value: 1 };
   readonly fog = { value: new THREE.Color() };
   readonly mist = { value: 3 };
+  /** The bubble: its middle and radius, and how much of it there is. */
+  readonly ball = { value: new THREE.Vector4(0, 0, 0, 0.3) };
+  readonly haste = { value: 0 };
   private readonly scene: THREE.WebGLRenderTarget;
   private readonly blurred: THREE.WebGLRenderTarget;
   private readonly glow: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
@@ -82,10 +85,48 @@ export class Post {
         o = vec4(s / t, 1.0);
       }`, { tColor: { value: null }, uDir: { value: new THREE.Vector2() }, uCut: { value: 0 } });
     this.film = make(/* glsl */ `
-      uniform sampler2D tColor, tGlow; uniform float uTime;
+      uniform sampler2D tColor, tGlow, tDepth; uniform float uTime, uNear, uFar;
+      uniform mat4 uEye; uniform vec2 uSpan; uniform vec4 uBall; uniform float uHaste;
       float h(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
       void main() {
-        vec3 c = texture(tColor, vUv).rgb + texture(tGlow, vUv).rgb * 0.55;
+        vec2 at = vUv;
+        vec3 film = vec3(0.0);
+        float still = 0.0;
+        if (uHaste > 0.004) {
+          // A bubble in which time runs ahead: a thin wet membrane, standing in the moss.
+          float d = texture(tDepth, vUv).r, z = uNear * uFar / (uFar - d * (uFar - uNear));
+          vec3 way = vec3((vUv * 2.0 - 1.0) * uSpan, -1.0);
+          vec3 ray = normalize(mat3(uEye) * way), eye = uEye[3].xyz, ground = eye + mat3(uEye) * way * z;
+          vec3 out1 = normalize(ground - uBall.xyz);
+          // It is never quite round.
+          float sway = 0.022 * (sin(out1.x * 4.0 + uTime * 1.3) + sin(out1.z * 5.0 - uTime * 1.7) + sin(out1.y * 6.0 + uTime));
+          float away = distance(ground, uBall.xyz) / uBall.w - sway;
+          still = smoothstep(0.96, 1.04, away) * uHaste;
+          vec3 oc = eye - uBall.xyz;
+          float b = dot(oc, ray), disc = b * b - dot(oc, oc) + uBall.w * uBall.w * (1.0 + 2.0 * sway);
+          // Where it stands on the ground it leaves a wet line.
+          film += vec3(1.0, 0.86, 0.6) * 0.16 * exp(-pow((away - 1.0) * 26.0, 2.0));
+          if (disc > 0.0) {
+            float t = -b - sqrt(disc), deep = z * length(way);
+            if (t > 0.0 && t < deep) {
+              vec3 n = normalize(oc + ray * t);
+              float edge = 1.0 - max(dot(n, -ray), 0.0), rim = pow(edge, 3.0);
+              vec3 seen = transpose(mat3(uEye)) * n;
+              at -= seen.xy * rim * 0.035 * uHaste;
+              // Colours of a soap film, which drains and swirls.
+              float thin = 1.4 * n.y + 0.5 * sin(n.x * 5.0 + uTime * 0.9) + 0.4 * sin(n.z * 7.0 - uTime * 0.7 + n.y * 4.0) + edge * 2.0;
+              vec3 soap = 0.5 + 0.5 * cos(6.2832 * (thin * 0.55 + vec3(0.0, 0.33, 0.62)));
+              film += (mix(vec3(0.75, 0.8, 0.72), soap, 0.55) * (0.02 + 0.42 * rim)) * (0.5 + 0.5 * smoothstep(-0.2, 0.7, n.y));
+              vec3 h = normalize(vec3(-0.45, 0.8, 0.4));
+              film += vec3(1.0, 0.95, 0.85) * 0.5 * smoothstep(0.975, 0.995, dot(n, normalize(mat3(uEye) * h))) ;
+            }
+          }
+          film *= uHaste;
+        }
+        vec3 c = texture(tColor, at).rgb + texture(tGlow, at).rgb * 0.55;
+        // Outside, where time nearly stands, light and colour drain a little.
+        c = mix(c, mix(vec3(dot(c, vec3(0.3, 0.55, 0.15))), c, 0.45) * vec3(0.6, 0.66, 0.72), still * 0.85);
+        c += film * (0.35 + 0.65 * smoothstep(0.0, 0.3, dot(c, vec3(0.4))));
         vec2 q = vUv - 0.5;
         c *= 1.0 - 0.75 * dot(q, q);
         c *= 1.12;
@@ -93,7 +134,7 @@ export class Post {
         c = pow(c, vec3(1.0 / 2.2));
         c += (h(gl_FragCoord.xy + fract(uTime) * 91.0) - 0.5) * 0.018;
         o = vec4(c, 1.0);
-      }`, { tColor: { value: this.clean.texture }, tGlow: { value: this.glow[1].texture }, uTime: { value: 0 } });
+      }`, { tColor: { value: this.clean.texture }, tGlow: { value: this.glow[1].texture }, uTime: { value: 0 }, tDepth: { value: this.scene.depthTexture }, uNear: { value: 0.1 }, uFar: { value: 60 }, uEye: { value: new THREE.Matrix4() }, uSpan: { value: new THREE.Vector2() }, uBall: this.ball, uHaste: this.haste });
   }
 
   resize(w: number, h: number): void {
@@ -124,7 +165,13 @@ export class Post {
     this.pass(this.blur, a);
     tColor!.value = a.texture; uDir!.value.set(0, 1 / a.height); uCut!.value = 0;
     this.pass(this.blur, b);
-    this.film.uniforms.uTime!.value = time;
+    const film = this.film.uniforms;
+    film.uTime!.value = time;
+    film.uNear!.value = camera.near;
+    film.uFar!.value = camera.far;
+    film.uEye!.value.copy(camera.matrixWorld);
+    const tall = Math.tan((camera.fov * Math.PI) / 360);
+    film.uSpan!.value.set(tall * camera.aspect, tall);
     this.pass(this.film, null);
   }
 }

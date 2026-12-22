@@ -25,12 +25,33 @@ uniform uint uSeed;
 uniform float uTexel;
 uniform vec4 uWarm;
 uniform vec4 uPulse;                 // xz, radius of the ring, strength
-uniform float uDay;
+uniform float uDay, uClock;
 uniform vec4 uGather[${GATHER}];     // xz, tag, radius
 uniform vec4 uSpawn[${SPAWN}];       // xz, radius, chance
 uniform vec4 uSpawnA[${SPAWN}];
 uniform vec4 uSpawnB[${SPAWN}];
 uniform float uBlight[${BINS}];
+
+// How each genus moves, which is what gives it its form: angle of the sensors, turn, their reach, stride.
+const vec4 MOVE[8] = vec4[8](
+  vec4(0.50, 0.55, 19.0, 1.1),  // Physarum: a net
+  vec4(0.90, 0.60, 11.0, 1.0),   // Leocarpus: a fan, a sheet with a broad front
+  vec4(0.80, 0.80, 10.0, 0.9),   // Arcyria: lace, a fine mesh
+  vec4(1.10, 1.00, 12.0, 0.6),  // Lycogala: cushions
+  vec4(0.35, 0.40, 18.0, 1.7),  // Cribraria: long straight threads
+  vec4(0.45, 0.45, 13.0, 1.2),  // Diachea: coils
+  vec4(0.38, 0.75, 14.0, 1.0),  // Ceratiomyxa: branching coral
+  vec4(1.00, 0.85, 25.0, 0.8)); // Trichia: a maze of broad folds
+// Curl, unrest, how soon a place feels crowded, dislike of old slime.
+const vec4 WAYS[8] = vec4[8](
+  vec4(0.0, 0.26, 0.22, 0.5), vec4(0.0, 0.5, 0.2, 0.9), vec4(0.0, 0.4, 0.2, 0.3), vec4(0.0, 0.4, 0.1, 0.1),
+  vec4(0.0, 0.08, 0.15, 0.7), vec4(0.075, 0.12, 0.25, 0.1), vec4(0.0, 0.4, 0.6, 2.2), vec4(0.0, 0.3, 0.3, 0.3));
+
+// Those that spread as sheets avoid each other's thickest parts: how much.
+const float SPREAD[8] = float[8](0.0, 0.55, 0.75, 0.45, 0.8, 0.0, 0.0, 0.12);
+
+// Upkeep of each form: thin and flat ones have less to carry.
+const float UPKEEP[8] = float[8](0.8, 0.5, 0.75, 0.8, 0.5, 0.78, 0.8, 0.72);
 
 // Dividing costs the same for the small as for the large, which favours waiting.
 #define DIVIDE 0.075
@@ -63,16 +84,16 @@ float unlike(vec4 a, vec4 b) {
 }
 
 /** How much an agent likes a place: kin and food attract, strangers, old slime, light and water repel. */
-float taste(vec2 p, vec2 dir, float aggression, float energy) {
+float taste(vec2 p, vec2 dir, float aggression, float energy, vec4 ways, float spread) {
   vec2 uv = p * 0.5 + 0.5;
   vec4 t = texture(tTrail, uv);
   vec4 e = texture(tEnv, uv);
   float k = kin(t, dir);
-  float crowd = t.x / (1.0 + 0.22 * t.x);
-  float self = smoothstep(0.35, 0.9, k);
+  float crowd = t.x / (1.0 + ways.z * t.x) - spread * t.x * t.x;
+  float self = smoothstep(0.72, 0.95, k);
   float v = crowd * mix(mix(-1.9, 0.5, aggression), 1.0, self);
   v += e.x * mix(1.9, 0.6, clamp(energy, 0.0, 1.0));
-  v -= 0.5 * e.y * exp(-2.0 * t.x);
+  v -= ways.w * e.y * exp(-2.0 * t.x);
   v -= 0.55 * uDay * texture(tLight, uv).r;
   v -= 9.0 * texture(tHabitat, uv).z;
   v += 1.5 * uWarm.w * exp(-dot(p - uWarm.xy, p - uWarm.xy) / (uWarm.z * uWarm.z * 2.2));
@@ -100,7 +121,7 @@ void main() {
       if (r.x < 0.004 * (1.0 + 4.0 * warmAt(s2.xy))) { ga *= 9.0; gb *= vec4(7.0, 9.0, 9.0, 9.0); }
       oS = vec4(s2.xy, s2.z + (r.y - 0.5) * 2.5, s2.w * 0.5 - DIVIDE);
       oA = clamp(a2 + ga, 0.0, 1.0);
-      oB = vec4(mod(b2.x + gb.x * 0.9, TAU), clamp(b2.yzw + gb.yzw, 0.0, 1.0));
+      oB = vec4(mod(b2.x + gb.x * 0.9 + 0.15 * (float(genusOf(b2.x)) * TAU / 8.0 - b2.x + (b2.x > TAU * 15.0 / 16.0 ? TAU : 0.0)), TAU), clamp(b2.yzw + gb.yzw, 0.0, 1.0));
       oC = vec4(texelFetch(tC, jp, 0).x + 1.0, 0.0, 0.0, 0.0);
       return;
     }
@@ -132,34 +153,44 @@ void main() {
   vec4 e = texture(tEnv, uv);
 
   // Move: three sensors, one turn (Jones 2010).
-  float sa = mix(0.2, 1.25, a.x), ra = mix(0.15, 1.2, a.y);
-  float so = mix(9.0, 27.0, a.z) * uTexel;
-  float h = s.z;
-  float f0 = taste(p + so * vec2(cos(h), sin(h)), tag, b.y, energy);
-  float fl = taste(p + so * vec2(cos(h + sa), sin(h + sa)), tag, b.y, energy);
-  float fr = taste(p + so * vec2(cos(h - sa), sin(h - sa)), tag, b.y, energy);
+  int kind = genusOf(b.x);
+  vec4 move = MOVE[kind], ways = WAYS[kind];
+  float flow = flowAt(p);
+  float was = energy;
+  float sa = move.x * mix(0.85, 1.15, a.x), ra = move.y * mix(0.85, 1.15, a.y);
+  float so = move.z * mix(0.75, 1.25, a.z) * uTexel;
+  float h = 0.0;
+  #define H s.z
+  float f0 = taste(p + so * vec2(cos(H), sin(H)), tag, b.y, energy, ways, SPREAD[kind]);
+  float fl = taste(p + so * vec2(cos(H + sa), sin(H + sa)), tag, b.y, energy, ways, SPREAD[kind]);
+  float fr = taste(p + so * vec2(cos(H - sa), sin(H - sa)), tag, b.y, energy, ways, SPREAD[kind]);
   if (f0 < fl && f0 < fr) h += r.x < 0.5 ? ra : -ra;
   else if (fl > f0) h += ra;
   else if (fr > f0) h -= ra;
-  h += (r.y - 0.5) * 0.26 + 0.16 * (vnoise(p * 11.0 + b.x) - 0.5);
+  h += (r.y - 0.5) * ways.y + 0.16 * (vnoise(p * 11.0 + b.x) - 0.5) + ways.x * (0.7 + 0.6 * vnoise(p * 5.0));
+  h = s.z + h * flow;
 
   // Starving kin stream together to build a fruiting body.
   for (int k = 0; k < ${GATHER}; k++) {
     vec4 g = uGather[k];
-    if (g.w <= 0.0) continue;
+    if (g.w == 0.0) continue;
     vec2 d = g.xy - p;
     float l = length(d);
-    if (l < g.w && dot(tag, vec2(cos(g.z), sin(g.z))) > 0.75) {
+    if (l < abs(g.w) && dot(tag, vec2(cos(g.z), sin(g.z))) > 0.9) {
       float want = atan(d.y, d.x);
-      h += atan(sin(want - h), cos(want - h)) * 0.45;
-      if (l < 0.03 && r.w < 0.04) energy = 0.0;
+      h += atan(sin(want - h), cos(want - h)) * (g.w > 0.0 ? 0.45 : 0.3 * smoothstep(0.02, 0.05, l)) * flow;
+      if (g.w > 0.0 && l < 0.03 && r.w < 0.04 * flow) energy = 0.0;
     }
   }
 
-  vec2 dir = vec2(cos(h), sin(h));
+  vec2 dir = vec2(cos(H), sin(H));
   float y0 = texture(tSurface, uv).x;
   float slope = (texture(tSurface, uv + dir * 0.004).x - y0) / 0.008;
-  float speed = mix(0.65, 1.7, a.w) * (1.0 + 0.5 * min(warm, 1.5)) * uTexel;
+  // A fold with nothing to eat falls asleep where it is, and wakes when food comes back.
+  bool asleep = kind == 7 && energy < 0.24 && e.x < 0.3;
+  // Fans advance in surges; coils and nets flow evenly.
+  float surge = kind == 1 ? 1.0 + 0.8 * sin(uClock * 0.045 + 9.0 * vnoise(p * 5.0)) : 1.0;
+  float speed = asleep ? 0.0 : move.w * mix(0.65, 1.4, a.w) * surge * (1.0 + 0.5 * min(warm, 1.5)) * flow * uTexel;
   vec2 q = p + dir * speed / sqrt(1.0 + slope * slope);
   // The patch goes on past its edges as its own mirror image.
   if (abs(q.x) > 1.0) { q.x = sign(q.x) * 2.0 - q.x; h = PI - h; }
@@ -168,28 +199,30 @@ void main() {
 
   // Live: eat, pay, fight.
   float k = kin(t, tag);
-  float stranger = t.x * (1.0 - smoothstep(0.2, 0.85, k));
+  float stranger = t.x * (1.0 - smoothstep(0.72, 0.95, k));
   float theirs = t.x > 1e-4 ? t.w / t.x : 0.0;
   float eat = 0.017 * mix(0.35, 1.0, b.z) * mix(0.72, 1.15, a.w) * e.x / (e.x + 0.22);
   int bin = int(b.x / TAU * ${BINS}.0) % ${BINS};
   float cost = 0.0001 + 0.0018 * a.w * a.w + 0.0015 * b.y * b.y + 0.0002 * a.z + 0.0012 * (1.0 - b.w) * (1.0 - b.w) + 0.0042 * b.z * b.z
     // A small fragment has much surface for its volume, and dries out.
-    + 0.003 * exp(-2.2 * t.x * smoothstep(0.3, 0.9, k))
+    + 0.003 * exp(-2.2 * t.x * smoothstep(0.72, 0.95, k))
     + unlike(a, b) + 0.0035 * uBlight[bin] + 0.0006 * uDay * texture(tLight, uv).r;
-  float hurt = 0.017 * stranger / (1.0 + 0.3 * stranger) * (0.3 + theirs) * (1.2 - 0.5 * b.y);
+  cost *= UPKEEP[kind];
+  if (asleep) cost *= 0.06;
+  float hurt = 0.008 * stranger / (1.0 + 0.3 * stranger) * (0.3 + theirs) * (1.2 - 0.5 * b.y);
   float prey = 0.0075 * stranger / (1.0 + 0.3 * stranger) * b.y;
   // Warmth itself feeds a little and wears out more, so that generations follow each other faster there.
   energy += rate * (eat + prey - cost - hurt) + 0.014 * warm;
   // What one part of a plasmodium eats, streaming carries to the rest.
   if (t.x > 0.05 && energy > 0.0) energy += 0.03 * smoothstep(0.5, 1.0, k) * (e.z / t.x - energy);
-  energy = min(energy, 2.4);
+  energy = min(mix(was, energy, flow), 2.4);
   // Live fast, die young: early dividers wear out sooner.
-  if (r.w < (0.00015 + 0.0005 * (1.0 - b.w) * (1.0 - b.w)) * rate + 0.020 * warm) energy = 0.0;
+  if (r.w < (0.00015 + 0.0005 * (1.0 - b.w) * (1.0 - b.w)) * rate * flow + 0.020 * warm * flow) energy = 0.0;
 
   oS = vec4(q, mod(h, TAU), max(energy, 0.0));
   oA = a;
   oB = b;
-  oC = vec4(c.x, c.y + rate, mix(c.z, e.x < 0.12 && energy < 0.42 ? 1.0 : 0.0, 0.01 * rate), s.w > 0.0 && energy <= 0.0 ? 1.0 : 0.0);
+  oC = vec4(c.x, c.y + rate * flow, mix(c.z, e.x < 0.12 && energy < 0.42 ? 1.0 : 0.0, 0.01 * rate * flow), s.w > 0.0 && energy <= 0.0 ? 1.0 : 0.0);
 }
 `;
 
@@ -200,6 +233,8 @@ in vec3 position;
 uniform sampler2D tS, tA, tB, tC, tEnv, tHabitat;
 uniform vec4 uWarm;
 uniform int uSide;
+uniform vec4 uBubble;
+float flowAt(vec2 p) { return mix(1.0, mix(0.035, 1.0, smoothstep(uBubble.z * 1.06, uBubble.z * 0.9, distance(p, uBubble.xy))), uBubble.w); }
 out vec4 v0;
 out vec4 v1;
 out vec4 v2;
@@ -210,11 +245,11 @@ void main() {
   gl_PointSize = 1.0;
   if (s.w <= 0.0 && died < 0.5) { gl_Position = vec4(9.0, 9.0, 9.0, 1.0); return; }
   gl_Position = vec4(s.xy, 0.0, 1.0);
-  float m = s.w > 0.0 ? 0.16 : 0.0;
+  float flow = flowAt(s.xy), m = s.w > 0.0 ? 0.16 * flow : 0.0;
   v0 = m * vec4(1.0, cos(b.x), sin(b.x), b.y);
   float food = textureLod(tEnv, s.xy * 0.5 + 0.5, 0.0).x;
   float warm = uWarm.w * exp(-dot(s.xy - uWarm.xy, s.xy - uWarm.xy) / (uWarm.z * uWarm.z));
-  float eat = 0.017 * mix(0.35, 1.0, b.z) * food / (food + 0.22) * (1.0 + 2.5 * warm);
+  float eat = 0.017 * mix(0.35, 1.0, b.z) * food / (food + 0.22) * (1.0 + 2.5 * warm) * flow;
   v1 = vec4(s.w > 0.0 ? eat : 0.0, m * s.w, died, 0.0);
   vec4 a = texelFetch(tA, ip, 0);
   v2 = m * vec4(a.w, b.y, b.z, a.z);
@@ -267,17 +302,19 @@ void main() {
   vec2 pos = uv * 2.0 - 1.0;
 
   // Mass, tag and energy spread and fade alike, so that their ratios stay honest averages.
-  oTrail = mix(old, tr, 0.42) * 0.925 + d0;
-  oTrait = mix(texelFetch(tTrait, p, 0), ge, 0.42) * 0.925 + texelFetch(tD2, p, 0);
-  float food = mix(e.x, en.x, 0.03);
-  food += 0.012 * (1.0 + 0.6 * uDamp) * uLean * (1.0 + 5.0 * uWarm.w * exp(-dot(pos - uWarm.xy, pos - uWarm.xy) / (uWarm.z * uWarm.z))) * food * (1.0 - food / max(cap, 0.02)) + 0.00003 * cap + 0.012 * e.w - 0.2 * d1.x;
-  float litter = mix(e.w, en.w, 0.1) * 0.988 + 0.16 * d1.z;
+  float flow = flowAt(pos);
+  oTrail = mix(old, mix(old, tr, 0.42) * 0.925, flow) + d0;
+  vec4 oldTrait = texelFetch(tTrait, p, 0);
+  oTrait = mix(oldTrait, mix(oldTrait, ge, 0.42) * 0.925, flow) + texelFetch(tD2, p, 0);
+  float food = mix(e.x, en.x, 0.03 * flow);
+  food += flow * ( 0.012 * (1.0 + 0.6 * uDamp) * uLean * (1.0 + 5.0 * uWarm.w * exp(-dot(pos - uWarm.xy, pos - uWarm.xy) / (uWarm.z * uWarm.z))) * food * (1.0 - food / max(cap, 0.02)) + 0.00003 * cap + 0.012 * e.w) - 0.2 * d1.x;
+  float litter = mix(e.w, mix(e.w, en.w, 0.1) * 0.988, flow) + 0.16 * d1.z;
   for (int k = 0; k < ${DROP}; k++) {
     float d = distance(pos, uDrop[k].xy) / max(uDrop[k].z, 1e-4);
     litter += uDrop[k].w * exp(-d * d);
   }
-  float slime = max(e.y * 0.9988, min(1.0, oTrail.x * 0.6));
-  oEnv = vec4(clamp(food, 0.0, 1.6), slime, mix(e.z, en.z, 0.42) * 0.925 + d1.y, min(litter, 2.0));
+  float slime = max(e.y * (1.0 - 0.0012 * flow), min(1.0, oTrail.x * 0.6));
+  oEnv = vec4(clamp(food, 0.0, 1.6), slime, mix(e.z, mix(e.z, en.z, 0.42) * 0.925, flow) + d1.y, min(litter, 2.0));
 
   // Each patch of slime is an oscillator, faster where there is food, coupled to its neighbours.
   vec2 zn = zw > 1e-4 ? z / zw : z0;
@@ -287,8 +324,10 @@ void main() {
   u = mat2(cos(w), sin(w), -sin(w), cos(w)) * u;
   if (dot(u, u) < 0.01) u += 0.1 * vec2(vnoise(pos * 7.0 + uSeedF) - 0.5, vnoise(pos * 7.0 + 40.0 + uSeedF) - 0.5);
   u *= smoothstep(0.0, 0.1, oTrail.x) * 0.1 + 0.9;
-  float ring = (distance(pos, uPulse.xy) - uPulse.z) / 0.03;
-  float heat = max(texelFetch(tOsc, p, 0).z * 0.97, uPulse.w * exp(-ring * ring));
+  u = mix(z0, u, flow);
+  // A touch passes through the body as a squeeze, unevenly, and only where there is a body to carry it.
+  float ring = (distance(pos, uPulse.xy) * (0.75 + 0.5 * vnoise(pos * 9.0 + uSeedF)) - uPulse.z) / 0.05;
+  float heat = max(texelFetch(tOsc, p, 0).z * 0.95, uPulse.w * exp(-ring * ring) * max(smoothstep(0.02, 0.3, oTrail.x), 0.5 * exp(-9.0 * uPulse.z)));
   oOsc = vec4(u, heat, 1.0);
 }
 `.replace('void main() {', 'in vec2 vUv;\nvec2 vUv0() { return vUv; }\nvoid main() {');
@@ -376,6 +415,8 @@ export class Sim {
   readonly side: number;
   readonly grid: number;
   readonly warm = new THREE.Vector4(0, 0, 0.17, 0);
+  /** Where time runs ahead: xz, radius, strength. */
+  readonly bubble = new THREE.Vector4(0, 0, 0.3, 0);
   readonly pulse = new THREE.Vector4(0, 0, 9, 0);
   readonly gather = pack(GATHER);
   readonly drop = pack(DROP);
@@ -437,16 +478,16 @@ export class Sim {
       tS: { ...none }, tA: { ...none }, tB: { ...none }, tC: { ...none }, tTrail: { ...none }, tEnv: { ...none },
       tSurface, tHabitat, tLight,
       uXor: { value: new THREE.Vector2() }, uSeed: { value: 1 }, uTexel: { value: 2 / 1024 },
-      uWarm: { value: this.warm }, uPulse: { value: this.pulse }, uDay: { value: 1 },
+      uWarm: { value: this.warm }, uPulse: { value: this.pulse }, uDay: { value: 1 }, uClock: { value: 0 }, uBubble: { value: this.bubble },
       uGather: { value: this.gather }, uSpawn: { value: this.spawn }, uSpawnA: { value: this.spawnA }, uSpawnB: { value: this.spawnB },
       uBlight: { value: this.blight },
     });
     this.depositMaterial = make(depositFragment, {
-      tS: { ...none }, tA: { ...none }, tB: { ...none }, tC: { ...none }, tEnv: { ...none }, tHabitat, uWarm: { value: this.warm }, uSide: { value: side },
+      tS: { ...none }, tA: { ...none }, tB: { ...none }, tC: { ...none }, tEnv: { ...none }, tHabitat, uWarm: { value: this.warm }, uSide: { value: side }, uBubble: { value: this.bubble },
     }, depositVertex, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor, transparent: true });
     this.fieldMaterial = make(fieldShader, {
       tTrail: { ...none }, tEnv: { ...none }, tOsc: { ...none }, tTrait: { ...none }, tD0: { value: this.deposit.textures[0] }, tD1: { value: this.deposit.textures[1] }, tD2: { value: this.deposit.textures[2] },
-      tHabitat, uSeedF: { value: Math.random() * 100 }, uDamp: { value: 0 }, uLean: { value: 1 }, uWarm: { value: this.warm }, uPulse: { value: this.pulse }, uDrop: { value: this.drop },
+      tHabitat, uSeedF: { value: Math.random() * 100 }, uDamp: { value: 0 }, uLean: { value: 1 }, uWarm: { value: this.warm }, uPulse: { value: this.pulse }, uDrop: { value: this.drop }, uBubble: { value: this.bubble },
     });
     this.skinMaterial = make(skinShader, { tFrom: { ...none }, tTrait: { ...none }, tLastTrait: { ...none }, tEnv: { ...none }, tLast: { ...none }, uDir: { value: new THREE.Vector2() }, uKeep: { value: 0 } });
     this.lightMaterial = make(lightShader, { tSurface, tOcc: { value: this.occTarget.texture }, uSunDir: { value: sunDir }, uTime: { value: 0 } });
@@ -485,6 +526,14 @@ export class Sim {
   /** How wet the last rain has left the ground, 0..1. Bacteria grow faster in it. */
   set damp(v: number) { this.fieldMaterial.uniforms.uDamp!.value = v; }
   set day(v: number) { this.agentMaterial.uniforms.uDay!.value = v; }
+
+  /** Which part of a step passes at a place. Keep in step with flowAt() in glsl.ts. */
+  flow(x: number, z: number): number {
+    const { x: bx, y: bz, z: r, w } = this.bubble;
+    if (w === 0) return 1;
+    const t = Math.min(1, Math.max(0, (1.06 * r - Math.hypot(x - bx, z - bz)) / (0.16 * r)));
+    return 1 - w + w * (0.035 + 0.965 * t * t * (3 - 2 * t));
+  }
 
   /** Agents appear in empty slots over the next few steps. */
   sow(spawn: Spawn, steps = 12): void {
@@ -562,6 +611,7 @@ export class Sim {
     const mask = this.side * this.side - 1;
     const x = 1 + Math.floor(Math.random() * mask);
     (u.uXor!.value as THREE.Vector2).set(x % this.side, Math.floor(x / this.side));
+    u.uClock!.value = this.steps;
     u.uSeed!.value = Math.floor(Math.random() * 0x7fffffff);
     this.pass(this.agentMaterial, b);
 

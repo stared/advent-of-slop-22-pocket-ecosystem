@@ -17,6 +17,14 @@ vec3 strainColor(float tag) {
   int i = int(x) % ${PALETTE.length};
   return mix(PAL[i], PAL[(i + 1) % ${PALETTE.length}], smoothstep(0.2, 0.8, fract(x)));
 }
+/** The genus a tag belongs to: tags gather around eight places on the circle. */
+int genusOf(float tag) { return int(floor(fract(tag / TAU + 1.0) * 8.0 + 0.5)) % 8; }
+/** Where time runs, and how fast, 0..1 of a step: in a bubble at full speed, outside it nearly stands still. */
+uniform vec4 uBubble; // xz, radius, strength
+float flowAt(vec2 p) {
+  float inside = smoothstep(uBubble.z * 1.06, uBubble.z * 0.9, distance(p, uBubble.xy));
+  return mix(1.0, mix(0.035, 1.0, inside), uBubble.w);
+}
 float hash21(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * 0.1031);
   q += dot(q, q.yzx + 33.33);

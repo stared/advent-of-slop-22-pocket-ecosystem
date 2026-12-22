@@ -5,7 +5,7 @@ import { Post } from './post';
 import { Sim } from './sim';
 import { Sound } from './sound';
 import { Terrain } from './terrain';
-import { GENERA, genus } from './strains';
+import { NAMES, genus } from './strains';
 import { Panel } from './ui';
 import { FERNS, World } from './world';
 
@@ -14,9 +14,11 @@ const params = new URLSearchParams(location.search);
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const small = Math.min(screen.width, screen.height) < 600 || matchMedia('(pointer: coarse)').matches;
 
-/** Steps of life in a second, and how many times faster they go while the pointer is held. */
+/** Steps of life in a second, and how many times faster they go in the bubble of a held pointer. */
 const PACE = 18;
-const RUSH = 6;
+const RUSH = 8;
+/** How far the bubble reaches in which it does. */
+const BUBBLE = 0.3;
 const LOST = 'pocket-ecosystem-lost';
 const fail = (why = 'This needs WebGL 2 with float textures, which this browser does not offer. Try a recent Chrome, Firefox or Safari.'): void => {
   const note = document.createElement('p');
@@ -128,7 +130,6 @@ const start = (): void => {
     else {
       held = true;
       pressed = { x: e.clientX, y: e.clientY, at: performance.now() };
-      sim.pulse.set(over.x, over.z, 0, 1);
     }
     canvas.classList.toggle('turning', turning);
   });
@@ -157,7 +158,8 @@ const start = (): void => {
     if (e.type === 'pointerup' && held && touches.size === 1 && performance.now() - pressed.at < 280 && over !== null) {
       const tag = life.plant(over.x, over.z);
       if (tag !== null) {
-        panel.news(`You sowed ${GENERA[genus(tag)]}.`, tag);
+        sim.pulse.set(over.x, over.z, 0, 1);
+        panel.news(`You sowed ${NAMES[genus(tag)]} here.`, [{ x: over.x, z: over.z, genus: genus(tag) }]);
         sound.note(tag, over.x, 0.8, 1);
       }
     }
@@ -197,20 +199,26 @@ const start = (): void => {
   const notes = document.querySelector<HTMLDialogElement>('#notes')!;
   document.querySelector('#open-notes')!.addEventListener('click', () => notes.showModal());
   notes.addEventListener('click', (e) => { if (e.target === notes) notes.close(); });
-  life.onNews = (text, tag) => panel.news(text, tag);
-  panel.onFind = (k) => {
-    for (const [i, up] of [0, 2, 4].entries()) setTimeout(() => sound.note((((k + up) % 8) / 8) * 6.283, 0, 0.8, 1), i * 140);
+  life.onNews = (text, places) => panel.news(text, places);
+  // From the list to the largest colony of a kind.
+  panel.onVisit = (k) => {
+    const at = life.colony(k, (x, z) => Math.max(Math.abs(x), Math.abs(z)) < 0.85);
+    if (at === null) return panel.news(`There is no ${NAMES[k]} here now. Click the ground to sow what is missing.`);
+    Object.assign(goal, { x: at.x, z: at.z, far: 0.95, tilt: 0.7 });
+    lastTouch = clock;
+    panel.mark([at], 7000);
   };
   life.onEvent = (kind, tag, x) => sound.note(tag, x, kind === 'burst' ? 0.9 : 0.45, kind === 'burst' ? 1 : kind === 'land' ? 0 : -1);
 
-  // Sun: a day lasts about three minutes at rest.
+  // Sun: a day lasts about ten minutes, and nearly stands still while the bubble is open.
+  let hours = 0;
   const DAY = 10800;
   const color = (u: string, day: number, night: [number, number, number], low: [number, number, number], high: [number, number, number], dusk: number): void => {
     const lit = high.map((v, k) => v * (1 - dusk) + low[k]! * dusk);
     (world.shared[u]!.value as THREE.Color).setRGB(...(lit.map((v, k) => v * day + night[k]! * (1 - day)) as [number, number, number]));
   };
   const shine = (): void => {
-    const t = (sim.steps / DAY + 0.14) % 1;
+    const t = (hours / DAY + 0.14) % 1;
     // Two thirds of the cycle are day.
     const sun = t < 0.66 ? t / 0.66 : (t - 0.66) / 0.34;
     const isDay = t < 0.66;
@@ -240,7 +248,7 @@ const start = (): void => {
     if (clock > shower.until) shower = { from: clock + 150 + Math.random() * 160, until: 0 };
     if (shower.until === 0) shower.until = shower.from + 30 + Math.random() * 25;
     const falling = clock > shower.from;
-    if (falling && rain === 0) panel.news('Rain. Bacteria will bloom, and slime after them.', 3.9);
+    if (falling && rain === 0) panel.news('Rain. Bacteria will bloom, and slime will follow them.');
     rain = falling ? Math.min(1, rain + dt / 7) : Math.max(0, rain - dt / 9);
     damp += ((rain > 0.2 ? 1 : 0) - damp) * (1 - Math.exp(-dt / (rain > 0.2 ? 9 : 45)));
     world.shared.uRain!.value = rain * 0.9;
@@ -249,6 +257,8 @@ const start = (): void => {
   };
 
   let clock = 0;
+  /** The bubble is explained once. */
+  let told: number | undefined;
   let previous = performance.now();
   let owed = 0;
   let sinceSample = 0;
@@ -266,7 +276,7 @@ const start = (): void => {
     for (let k = 0; k < steps; k++) {
       if (sim.pulse.w > 0) {
         sim.pulse.z += 0.011;
-        sim.pulse.w = Math.max(0, 1 - sim.pulse.z / 1.6);
+        sim.pulse.w = Math.max(0, 1 - sim.pulse.z / 0.9);
       }
       sim.step();
     }
@@ -312,6 +322,12 @@ const start = (): void => {
     else Object.assign(goal, { x: sight.x, z: sight.z, far: 0.8 + Math.random() * 0.4, tilt: 0.42 + Math.random() * 0.25 });
   };
 
+  const spot = new THREE.Vector3();
+  const onScreen = (x: number, z: number): [number, number] | null => {
+    spot.set(x, terrain.height(x, z) + 0.01, z).project(camera);
+    return spot.z > 1 ? null : [((spot.x + 1) / 2) * innerWidth, ((1 - spot.y) / 2) * innerHeight];
+  };
+  let wind = 0;
   const draw = (dt: number): void => {
     wander(dt);
     const ease = 1 - Math.exp(-dt * (4 - 3.78 * wandering));
@@ -337,9 +353,18 @@ const start = (): void => {
     (world.shared.uCam!.value as THREE.Vector3).copy(camera.position);
     // The body follows the particles at its own unhurried pace.
     sim.drawSkin(Math.exp(-dt * (2.6 + 5 * haste)));
-    world.update(life, clock);
-    sim.light(clock);
+    // Outside the bubble even the wind holds its breath.
+    wind += dt * (1 - 0.8 * haste);
+    const lit = panel.lit;
+    const show = world.shared.uLit!.value as THREE.Vector3;
+    if (lit.length > 0) show.set(lit[0]!, lit[1] ?? -1, show.z);
+    show.z += ((lit.length > 0 ? (panel.picked >= 0 ? 1 : 0.6) : 0) - show.z) * (1 - Math.exp(-dt * 2.5));
+    world.update(life, wind);
+    sim.light(wind);
+    post.haste.value = sim.bubble.w;
+    post.ball.value.set(sim.bubble.x, terrain.height(sim.bubble.x, sim.bubble.y), sim.bubble.y, sim.bubble.z);
     post.render(world.scene, camera, clock);
+    panel.follow(onScreen);
   };
 
   const frame = (now: number): void => {
@@ -380,14 +405,26 @@ const start = (): void => {
 
     over = turning ? null : pick();
     const racing = held || spaceHeld;
-    if (racing && before === null) before = life.snapshot();
+    if (racing && before === null) {
+      const at = over ?? target;
+      if (haste < 0.05) sim.bubble.set(at.x, at.z, 0.02, 0);
+      before = life.snapshot(at.x, at.z, BUBBLE);
+      told ??= window.setTimeout(() => (held || spaceHeld) && panel.news('Inside the bubble time runs eight times faster. Outside, it nearly stands still.'), 900);
+    }
     if (!racing && before !== null) {
-      const told = life.since(before);
-      if (told !== null) panel.news(told.text, told.tag);
+      const news = haste > 0.75 ? life.since(before, sim.bubble.x, sim.bubble.y, BUBBLE) : null;
+      if (news !== null) panel.news(news.text, news.places);
       before = null;
     }
     haste += ((racing ? 1 : 0) - haste) * (1 - Math.exp(-dt * 1.1));
-    const heat = over === null ? 0 : held ? 1.6 : 0.75;
+    // The bubble swells from the pointer, drifts after it like something heavy, and sinks away when let go.
+    sim.bubble.w = haste < 0.002 ? 0 : haste;
+    sim.bubble.z += ((racing ? BUBBLE * (1 + 0.02 * Math.sin(clock * 1.6)) : 0.02) - sim.bubble.z) * (1 - Math.exp(-dt * (racing ? 1.7 : 1.1)));
+    if (racing && over !== null) {
+      sim.bubble.x += (over.x - sim.bubble.x) * (1 - Math.exp(-dt * 2.2));
+      sim.bubble.y += (over.z - sim.bubble.y) * (1 - Math.exp(-dt * 2.2));
+    }
+    const heat = over === null ? 0 : 0.75;
     sim.warm.w += (heat - sim.warm.w) * (1 - Math.exp(-dt * 4));
     if (over !== null) {
       sim.warm.x = over.x;
@@ -401,7 +438,8 @@ const start = (): void => {
     owed = Math.min(1, owed - steps);
     if (steps > 0) advance(steps);
     // Spores and fruiting bodies move with every frame, also between the steps.
-    life.update(dt * pace, sim.warm.x, sim.warm.y, sim.warm.w);
+    hours += dt * PACE * (1 - 0.8 * haste);
+    life.update(dt * pace, sim.warm.x, sim.warm.y, sim.warm.w, (x, z) => sim.flow(x, z));
     weather(dt);
     shine();
     sound.breathe(clock * 0.35, haste, world.shared.uNight!.value as number);
@@ -434,6 +472,7 @@ const start = (): void => {
       wandering = 1;
       nextVisit = 50;
     }
+    hours = sim.steps;
     shine();
     panel.draw(life);
     previous = performance.now();
