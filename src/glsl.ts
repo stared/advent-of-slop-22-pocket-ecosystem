@@ -35,7 +35,7 @@ float fbm(vec2 p) {
 }
 `;
 
-/** Light shared by everything inside the jar. */
+/** Light shared by everything on the ground. */
 export const lighting = /* glsl */ `
 uniform vec3 uSunDir;
 uniform vec3 uSunCol;
@@ -45,6 +45,17 @@ uniform sampler2D tLight;
 uniform vec4 uWarm;   // xz of the pointer, radius, strength
 uniform vec3 uWarmPos;
 uniform vec3 uCam;
+uniform vec3 uFog, uTop;
+/** The forest above, as a wet surface reflects it: bright gaps between dark leaves. */
+vec3 surroundings(vec3 r) {
+  vec2 q = r.xz / (0.35 + max(r.y, 0.0));
+  float leaves = fbm(q * 2.6 + 3.0);
+  float gap = smoothstep(0.47, 0.6, leaves) * smoothstep(0.02, 0.5, r.y);
+  vec3 c = mix(uGroundCol * 0.5, mix(uFog, uTop, 0.5), smoothstep(-0.2, 0.3, r.y));
+  c += uSkyCol * gap * 2.6;
+  c += uSunCol * 0.7 * smoothstep(0.9, 0.99, dot(r, uSunDir)) * (0.3 + 0.7 * gap);
+  return c;
+}
 vec3 ambient(vec3 n) { return mix(uGroundCol, uSkyCol, n.y * 0.5 + 0.5); }
 vec3 warmth(vec3 p, vec3 n, float wrap) {
   vec3 l = uWarmPos + vec3(0.0, 0.14, 0.0) - p;

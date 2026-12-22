@@ -53,7 +53,7 @@ export class Life {
   constructor(private readonly sim: Sim, private readonly terrain: Terrain) {
     // The first inoculum: eight strains, one of each colour, around the dish.
     for (let k = 0; k < 8; k++) {
-      const [x, z] = this.land((k / 8) * TAU + 0.3, k % 2 === 0 ? 0.72 : 0.36);
+      const [x, z] = this.land((k / 8) * TAU + 0.3, k % 2 === 0 ? 0.68 : 0.34);
       const genome = randomGenome((k / 8) * TAU * 3 + 0.02);
       this.sim.sow({ x, z, r: 0.05, chance: 0.0011, genome }, 12);
       this.bank.push(genome);
@@ -64,7 +64,14 @@ export class Life {
     }
   }
 
-  private land(angle = Math.random() * TAU, radius = Math.sqrt(Math.random()) * 0.88): [number, number] {
+  private land(angle?: number, radius = 0): [number, number] {
+    if (angle === undefined) {
+      for (let k = 0; k < 40; k++) {
+        const [x, z] = [between(-0.95, 0.95), between(-0.95, 0.95)];
+        if (!this.terrain.isWater(x, z)) return [x, z];
+      }
+      return [0, 0];
+    }
     for (let k = 0; k < 40; k++) {
       const x = Math.cos(angle) * radius;
       const z = Math.sin(angle) * radius;
@@ -110,7 +117,7 @@ export class Life {
 
     const young = this.fruitings.filter((f) => f.age < RIPE).length;
     if (young < 5 && this.fruitings.length < 26) {
-      const hungry = agents.filter((a) => a.hunger > 0.55 && Math.hypot(a.x, a.z) < 0.9);
+      const hungry = agents.filter((a) => a.hunger > 0.55);
       for (let tries = 0; tries < 12 && hungry.length > 0; tries++) {
         const a = hungry[Math.floor(Math.random() * hungry.length)]!;
         const kin = hungry.filter((b) => Math.hypot(a.x - b.x, a.z - b.z) < 0.11 && near(a.tag, b.tag) > 0.8);
@@ -145,7 +152,7 @@ export class Life {
       const hx = x + Math.cos(an) * r;
       const hz = z + Math.sin(an) * r;
       const gap = kind === 3 ? 0.017 : 0.0075;
-      if (Math.hypot(hx, hz) > 0.95 || this.terrain.isWater(hx, hz)) continue;
+      if (Math.max(Math.abs(hx), Math.abs(hz)) > 0.98 || this.terrain.isWater(hx, hz)) continue;
       if (heads.some((h) => Math.hypot(h.x - hx, h.z - hz) < gap)) continue;
       heads.push({ x: hx, z: hz, y: this.terrain.height(hx, hz), size: between(0.7, 1.15) * (1.1 - r * 5), turn: Math.atan2(hz - z, hx - x), lean: r * 4 + between(0, 0.12), delay: between(0, 180) });
     }
@@ -206,11 +213,14 @@ export class Life {
       this.spores.splice(k, 1);
     }
 
+    // Bacteria thrive in the warmth, and slime comes for them.
+    if (warm > 0.2 && Math.random() < 0.12 * dt) this.sim.drop[0]!.set(warmX, warmZ, 0.05, 0.09 * warm);
+
     this.nextDrop -= dt;
     if (this.nextDrop < 0) {
       this.nextDrop = between(160, 420);
       const [x, z] = this.land();
-      this.sim.drop[Math.floor(Math.random() * DROP)]!.set(x, z, between(0.02, 0.05), 1.3);
+      this.sim.drop[1 + Math.floor(Math.random() * (DROP - 1))]!.set(x, z, between(0.02, 0.05), 1.3);
     }
     this.graze(dt, warmX, warmZ, warm);
   }
@@ -231,7 +241,7 @@ export class Life {
           s.heading += (Math.random() - 0.5) * 0.24 * d;
           const nx = s.x + Math.cos(s.heading) * 0.0007 * d;
           const nz = s.z + Math.sin(s.heading) * 0.0007 * d;
-          if (Math.hypot(nx, nz) > 0.93 || this.terrain.isWater(nx, nz)) s.heading += 0.6;
+          if (Math.max(Math.abs(nx), Math.abs(nz)) > 0.96 || this.terrain.isWater(nx, nz)) s.heading += 0.6;
           else [s.x, s.z] = [nx, nz];
         }
         if (this.agents.length > 0 && Math.random() < 0.02 * d) {
@@ -253,7 +263,7 @@ export class Life {
           const an = scare ? Math.atan2(s.z - warmZ, s.x - warmX) + between(-0.6, 0.6) : Math.random() * TAU;
           const hx = s.x + Math.cos(an) * 0.17;
           const hz = s.z + Math.sin(an) * 0.17;
-          if (Math.hypot(hx, hz) < 0.9 && !this.terrain.isWater(hx, hz)) {
+          if (Math.max(Math.abs(hx), Math.abs(hz)) < 0.95 && !this.terrain.isWater(hx, hz)) {
             Object.assign(s, { hx, hz, hop: 1, heading: an, meal: 0 });
           }
         }

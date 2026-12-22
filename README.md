@@ -1,11 +1,11 @@
 # Pocket Ecosystem
 
-Day 22 of [Advent of AI Slop](https://advent-of-slop.quesma.com/day/22/): a jar of moss in which slime moulds
-forage, fuse, fight, fruit and evolve.
+Day 22 of [Advent of AI Slop](https://advent-of-slop.quesma.com/day/22/): a patch of mossy forest
+floor on which slime moulds forage, fuse, fight, fruit and evolve.
 
-- **Move** over the ground to warm it: life there runs faster and mutates more.
+- **Move** over the ground to warm it: slime comes to it, and life there runs faster and mutates more.
 - **Press and hold** (or hold space) to let the generations race.
-- **Drag** outside the jar, or with the right button, to turn it; scroll to look closer.
+- **Drag** to look around; scroll or pinch to come closer.
 
 ## How it works
 
@@ -15,10 +15,10 @@ mutations; the rest starve, get killed, or gather into fruiting bodies whose spo
 
 - `src/sim.ts`: agents, trails, bacteria, contraction waves (WebGL 2, through three.js)
 - `src/life.ts`: fruiting, spores and mating, springtails, the parasite of the commonest strain
-- `src/terrain.ts`, `src/world.ts`, `src/post.ts`: the jar and how it is drawn
+- `src/terrain.ts`, `src/world.ts`, `src/post.ts`: the ground, the slime as a translucent gel, and the lens
 - `src/ui.ts`, `src/sound.ts`: names of strains, the river of their history, the sound
 
-`?age=9000` opens an older jar, and `?view=turn,tilt,distance,x,z` places the camera.
+`?age=9000` opens an older patch, and `?view=turn,tilt,distance,x,z` places the camera.
 
 ## Sources
 
@@ -35,10 +35,10 @@ What is invented is listed in the page, under "Field notes".
 
 ## How it was made
 
-Claude Opus 5.6 in Claude Code, from one prompt. Parameters were chosen by running variants side by side and comparing
+Claude Opus 5.6 in Claude Code, from one prompt and one round of critique. Parameters were chosen by running variants side by side and comparing
 population, diversity and pictures.
 
-Tokens, from `/usage` after the page was published:
+Tokens, from `/usage` after the first version (the redraw without the glass jar came later and is not counted):
 
 - Claude Opus 5.6: 101.3k output, 595 input, 3.7M cache read, 166.5k cache write
 - Claude Haiku 5.5, for 7 web searches: 7.1k output, 100.7k input

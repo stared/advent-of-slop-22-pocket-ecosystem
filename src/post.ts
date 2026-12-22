@@ -5,6 +5,8 @@ import { quadVertex } from './glsl';
 export class Post {
   readonly focus = { value: 3 };
   readonly aperture = { value: 1 };
+  readonly fog = { value: new THREE.Color() };
+  readonly mist = { value: 3 };
   private readonly scene: THREE.WebGLRenderTarget;
   private readonly blurred: THREE.WebGLRenderTarget;
   private readonly glow: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
@@ -27,7 +29,8 @@ export class Post {
     this.dof = make(/* glsl */ `
       uniform sampler2D tColor, tDepth;
       uniform vec2 uPx;
-      uniform float uNear, uFar, uFocus, uAperture;
+      uniform float uNear, uFar, uFocus, uAperture, uMist;
+      uniform vec3 uFog;
       float z(vec2 uv) { float d = texture(tDepth, uv).r; return uNear * uFar / (uFar - d * (uFar - uNear)); }
       float coc(float d) { return clamp(abs(1.0 - uFocus / d) * uAperture - 0.0006, 0.0, 0.011); }
       void main() {
@@ -44,8 +47,10 @@ export class Post {
           w *= 1.0 + 0.5 * max(s.r, max(s.g, s.b));
           sum += s * w; total += w;
         }
-        o = vec4(sum / total, 1.0);
-      }`, { tColor: { value: this.scene.texture }, tDepth: { value: this.scene.depthTexture }, uPx: { value: new THREE.Vector2() }, uNear: { value: 0.1 }, uFar: { value: 60 }, uFocus: this.focus, uAperture: this.aperture });
+        vec3 c = sum / total;
+        float m = 1.0 - exp(-pow(max(d0 - uMist, 0.0) * 0.75, 1.4));
+        o = vec4(mix(c, uFog, m), 1.0);
+      }`, { tColor: { value: this.scene.texture }, tDepth: { value: this.scene.depthTexture }, uPx: { value: new THREE.Vector2() }, uNear: { value: 0.1 }, uFar: { value: 60 }, uFocus: this.focus, uAperture: this.aperture, uFog: this.fog, uMist: this.mist });
     this.blur = make(/* glsl */ `
       uniform sampler2D tColor; uniform vec2 uDir; uniform float uCut;
       void main() {

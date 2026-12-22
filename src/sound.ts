@@ -1,4 +1,4 @@
-/** A quiet room: a slow drone that breathes with the slime, and a plucked note for what happens in the jar. */
+/** A quiet room: a slow drone that breathes with the slime, and a plucked note for what happens in the moss. */
 export class Sound {
   on = false;
   private context: AudioContext | null = null;

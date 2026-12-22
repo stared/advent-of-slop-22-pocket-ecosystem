@@ -44,7 +44,7 @@ export class Panel {
     this.say(
       touch ? 'Warm it with your finger' : 'Warm it with your pointer',
       null,
-      `Life runs faster under it. ${touch ? 'Hold on' : 'Press and hold'} to let the generations race. Drag outside the jar to turn it.`,
+      `Slime comes to it, and life runs faster there. ${touch ? 'Hold on' : 'Press and hold'} to let the generations race. ${touch ? 'Swipe to look around, pinch' : 'Drag to look around, scroll'} to come closer.`,
     );
   }
 
@@ -80,7 +80,7 @@ export class Panel {
     this.text.textContent = text;
   }
 
-  /** The history of the jar: each colour a strain, its height the share of the population. */
+  /** The history of the patch: each colour a strain, its height the share of the population. */
   draw(life: Life): void {
     const { river } = this;
     const dpr = Math.min(2, devicePixelRatio);
@@ -105,6 +105,6 @@ export class Panel {
       g.fill();
       g.stroke();
     }
-    this.label.textContent = `Generation ${Math.round(life.generation)}. Every band is a strain, as wide as its share of the jar.`;
+    this.label.textContent = `Generation ${Math.round(life.generation)}. Every band is a strain, as wide as its share of the patch.`;
   }
 }

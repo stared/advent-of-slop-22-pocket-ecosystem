@@ -16,7 +16,7 @@ const small = Math.min(screen.width, screen.height) < 600 || matchMedia('(pointe
 const fail = (): void => {
   const note = document.createElement('p');
   note.className = 'failure';
-  note.textContent = 'This jar needs WebGL 2 with float textures, which this browser does not offer. Try a recent Chrome, Firefox or Safari.';
+  note.textContent = 'This needs WebGL 2 with float textures, which this browser does not offer. Try a recent Chrome, Firefox or Safari.';
   document.querySelector('#app')!.replaceChildren(note);
 };
 
@@ -39,7 +39,7 @@ const start = (): void => {
   const camera = new THREE.PerspectiveCamera(27, 1, 0.1, 60);
 
   // View
-  const view = { turn: 0.35, tilt: 0.46, far: 4.3, x: 0, z: 0 };
+  const view = { turn: 0.35, tilt: 0.72, far: 2.05, x: -0.08, z: 0.02 };
   const goal = { ...view };
   let scale = Math.min(devicePixelRatio, small ? 1.5 : 1.75);
   const resize = (): void => {
@@ -55,7 +55,7 @@ const start = (): void => {
   addEventListener('resize', resize);
   resize();
 
-  // Pointer: over the ground it warms, held it lets time race, outside the jar it turns the view.
+  // Pointer: over the ground it warms, held still it lets time race, dragged it turns the view.
   const pointer = new THREE.Vector2(9, 9);
   const touches = new Map<number, { x: number; y: number }>();
   const ray = new THREE.Raycaster();
@@ -64,6 +64,7 @@ const start = (): void => {
   let held = false;
   let turning = false;
   let lastTouch = -99;
+  let pressed = { x: 0, y: 0, at: 0 };
   let haste = 0;
   let pinch = 0;
   const pick = (): THREE.Vector3 | null => {
@@ -77,20 +78,20 @@ const start = (): void => {
   };
   const orbit = (dx: number, dy: number): void => {
     goal.turn += dx * 0.006;
-    goal.tilt = Math.min(1.45, Math.max(0.12, goal.tilt + dy * 0.005));
+    goal.tilt = Math.min(1.5, Math.max(0.3, goal.tilt + dy * 0.005));
     lastTouch = clock;
   };
   const zoom = (factor: number, toward: THREE.Vector3 | null): void => {
     const before = goal.far;
-    goal.far = Math.min(6.5, Math.max(0.55, goal.far * factor));
+    goal.far = Math.min(2.9, Math.max(0.45, goal.far * factor));
     const k = 1 - goal.far / before;
     if (toward !== null && k > 0) {
       goal.x += (toward.x - goal.x) * k;
       goal.z += (toward.z - goal.z) * k;
     }
-    const loose = Math.min(1, Math.max(0, (4.2 - goal.far) / 1.6));
-    goal.x *= loose;
-    goal.z *= loose;
+    const reach = Math.max(0.12, 0.95 - goal.far * 0.32);
+    goal.x = Math.min(reach, Math.max(-reach, goal.x));
+    goal.z = Math.min(reach, Math.max(-reach, goal.z));
     lastTouch = clock;
   };
   canvas.addEventListener('pointerdown', (e) => {
@@ -105,6 +106,7 @@ const start = (): void => {
     } else if (over === null || e.button === 2 || e.shiftKey) turning = true;
     else {
       held = true;
+      pressed = { x: e.clientX, y: e.clientY, at: performance.now() };
       sim.pulse.set(over.x, over.z, 0, 1);
       sound.note(life.agents[0]?.tag ?? 0, over.x, 0.6, -1);
     }
@@ -112,6 +114,12 @@ const start = (): void => {
   });
   canvas.addEventListener('pointermove', (e) => {
     const from = touches.get(e.pointerId);
+    // A quick drag turns; once time is racing, the warmth can be moved about.
+    if (held && touches.size === 1 && performance.now() - pressed.at < 350 && Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) > 9) {
+      held = false;
+      turning = true;
+      canvas.classList.add('turning');
+    }
     if (from !== undefined && turning) {
       orbit((e.clientX - from.x) / touches.size, (e.clientY - from.y) / touches.size);
     }
@@ -182,13 +190,12 @@ const start = (): void => {
     sunDir.set(Math.cos(an) * 0.8, up, -Math.sin(an) * 0.75 + 0.15).normalize();
     const dusk = 1 - Math.min(1, rise * 1.6);
     const strength = 0.25 + 0.75 * edge;
-    color('uSunCol', day, [0.32, 0.42, 0.66], [3.3, 1.6, 0.7], [3.0, 2.6, 2.0], dusk);
+    color('uSunCol', day, [0.32, 0.42, 0.66], [2.9, 1.4, 0.6], [2.35, 2.0, 1.5], dusk);
     (world.shared.uSunCol!.value as THREE.Color).multiplyScalar(strength);
-    color('uSkyCol', day, [0.1, 0.15, 0.24], [0.36, 0.34, 0.42], [0.36, 0.45, 0.47], dusk);
+    color('uSkyCol', day, [0.1, 0.15, 0.24], [0.28, 0.27, 0.35], [0.26, 0.33, 0.35], dusk);
     color('uGroundCol', day, [0.03, 0.045, 0.05], [0.12, 0.08, 0.06], [0.1, 0.11, 0.07], dusk);
-    color('uFog', day, [0.018, 0.034, 0.042], [0.2, 0.12, 0.085], [0.105, 0.15, 0.118], dusk);
+    color('uFog', day, [0.018, 0.034, 0.042], [0.12, 0.075, 0.06], [0.06, 0.09, 0.072], dusk);
     color('uTop', day, [0.012, 0.024, 0.04], [0.07, 0.07, 0.085], [0.035, 0.06, 0.046], dusk);
-    color('uFloor', day, [0.02, 0.03, 0.034], [0.12, 0.07, 0.045], [0.1, 0.095, 0.066], dusk);
     world.shared.uNight!.value = 1 - day;
     sim.day = day * edge;
   };
@@ -222,7 +229,7 @@ const start = (): void => {
     }
   };
 
-  // Left alone, the camera wanders: close to what is fruiting, then back to see the whole jar.
+  // Left alone, the camera wanders: close to what is fruiting, then back to see the whole patch.
   let nextVisit = 24;
   let wandering = 0;
   const wander = (dt: number): void => {
@@ -233,10 +240,10 @@ const start = (): void => {
     goal.turn += dt * 0.025;
     if (clock < nextVisit) return;
     nextVisit = clock + 17;
-    const sights = life.fruitings.filter((f) => f.age > 200 && f.age < BURST && Math.hypot(f.x, f.z) < 0.75);
-    const sight = goal.far > 2.5 ? sights[Math.floor(Math.random() * sights.length)] : undefined;
-    if (sight === undefined) Object.assign(goal, { x: 0, z: 0, far: 4.3, tilt: 0.46 });
-    else Object.assign(goal, { x: sight.x, z: sight.z, far: 1.05 + Math.random() * 0.7, tilt: 0.42 + Math.random() * 0.25 });
+    const sights = life.fruitings.filter((f) => f.age > 200 && f.age < BURST && Math.max(Math.abs(f.x), Math.abs(f.z)) < 0.65);
+    const sight = goal.far > 1.7 ? sights[Math.floor(Math.random() * sights.length)] : undefined;
+    if (sight === undefined) Object.assign(goal, { x: -0.08, z: 0.02, far: 2.05, tilt: 0.72 });
+    else Object.assign(goal, { x: sight.x, z: sight.z, far: 0.8 + Math.random() * 0.4, tilt: 0.42 + Math.random() * 0.25 });
   };
 
   const draw = (dt: number): void => {
@@ -244,23 +251,25 @@ const start = (): void => {
     const ease = 1 - Math.exp(-dt * (5 - 4.55 * wandering));
     for (const k of ['turn', 'tilt', 'far', 'x', 'z'] as const) view[k] += (goal[k] - view[k]) * ease;
     const portrait = Math.max(1, 1.12 / camera.aspect);
-    const far = view.far * (view.far > 2.5 ? portrait : 1 + (portrait - 1) * Math.max(0, (view.far - 1) / 1.5));
-    const close = Math.min(1, Math.max(0, (4.3 - view.far) / 2.6));
-    target.set(view.x, -0.12 + close * (0.12 + terrain.height(view.x, view.z)), view.z);
+    const far = view.far * (1 + (portrait - 1) * 0.35);
+    const close = Math.min(1, Math.max(0, (2.6 - view.far) / 1.8));
+    target.set(view.x, terrain.height(view.x, view.z) * close, view.z);
     camera.position.set(
       target.x + Math.sin(view.turn) * Math.cos(view.tilt) * far,
       target.y + Math.sin(view.tilt) * far,
       target.z + Math.cos(view.turn) * Math.cos(view.tilt) * far,
     );
-    camera.position.y = Math.max(camera.position.y, 0.09);
+    camera.position.y = Math.max(camera.position.y, terrain.height(camera.position.x, camera.position.z) + 0.08);
     camera.lookAt(target);
     camera.updateMatrixWorld();
     const sharp = over ?? target;
     const depth = Math.max(0.2, sharp.clone().sub(camera.position).dot(camera.getWorldDirection(new THREE.Vector3())));
     post.focus.value += (depth - post.focus.value) * (1 - Math.exp(-dt * 4));
-    world.shared.uDome!.value = 1 - 0.85 * close;
-    post.aperture.value = 0.02 + 0.012 * close;
+    post.aperture.value = 0.017 + 0.008 * close;
+    post.fog.value.copy(world.shared.uFog!.value as THREE.Color);
+    post.mist.value = far * 1.12;
     (world.shared.uCam!.value as THREE.Vector3).copy(camera.position);
+    sim.drawSkin(Math.exp(-dt * (9 + 30 * haste)));
     world.update(life, clock);
     sim.light();
     post.render(world.scene, camera, clock);
@@ -304,7 +313,7 @@ const start = (): void => {
 
   panel.intro();
   shine();
-  // `?age=4000` opens an older jar, and `?view=turn,tilt,distance,x,z` sets the camera, for screenshots and tests.
+  // `?age=4000` opens an older patch, and `?view=turn,tilt,distance,x,z` sets the camera, for screenshots and tests.
   const shot = params.get('view')?.split(',').map(Number);
   if (shot?.length === 5) {
     (['turn', 'tilt', 'far', 'x', 'z'] as const).forEach((k, i) => (view[k] = goal[k] = shot[i]!));

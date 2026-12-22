@@ -1,13 +1,13 @@
 /** Recognition tags are angles on a circle. Each of these eight stops is modelled on a genus of real slime moulds. */
 export const PALETTE: [number, number, number][] = [
-  [0.96, 0.78, 0.06], // Physarum, yellow
-  [0.95, 0.47, 0.08], // Leocarpus, orange
-  [0.85, 0.16, 0.13], // Arcyria, red
-  [0.95, 0.48, 0.56], // Lycogala, pink
-  [0.5, 0.27, 0.66], // Cribraria, purple
-  [0.17, 0.42, 0.8], // Diachea, iridescent blue
-  [0.88, 0.94, 0.9], // Ceratiomyxa, white
-  [0.66, 0.77, 0.2], // Trichia, olive
+  [0.93, 0.7, 0.06], // Physarum, yellow
+  [0.88, 0.4, 0.08], // Leocarpus, orange
+  [0.7, 0.12, 0.1], // Arcyria, red
+  [0.88, 0.45, 0.47], // Lycogala, pink
+  [0.4, 0.22, 0.5], // Cribraria, purple
+  [0.14, 0.33, 0.6], // Diachea, iridescent blue
+  [0.84, 0.86, 0.76], // Ceratiomyxa, white
+  [0.55, 0.59, 0.16], // Trichia, olive
 ];
 export const GENERA = ['Physarum', 'Leocarpus', 'Arcyria', 'Lycogala', 'Cribraria', 'Diachea', 'Ceratiomyxa', 'Trichia'];
 export const TAU = Math.PI * 2;
@@ -46,7 +46,7 @@ const traits: { gene: keyof Genome; high: [string, string]; low: [string, string
   { gene: 'turn', high: ['tortum', 'winding'], low: ['rectum', 'runs straight'] },
 ];
 
-/** A name and a description from the genes in which a strain differs most from the rest of the jar. */
+/** A name and a description from the genes in which a strain differs most from the rest of the patch. */
 export const describe = (g: Genome, rest: Genome): { name: string; traits: string } => {
   const ranked = traits
     .map((t) => ({ t, d: g[t.gene] - rest[t.gene] }))

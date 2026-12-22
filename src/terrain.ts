@@ -36,6 +36,10 @@ const stones: Stone[] = [
   { x: 0.08, z: 0.76, rx: 0.1, rz: 0.075, rot: 0.2, h: 0.07 },
   { x: -0.72, z: -0.18, rx: 0.1, rz: 0.13, rot: 0.3, h: 0.1 },
   { x: 0.2, z: -0.08, rx: 0.075, rz: 0.06, rot: 0.9, h: 0.055 },
+  { x: -0.86, z: 0.84, rx: 0.2, rz: 0.15, rot: 0.8, h: 0.15 },
+  { x: 0.9, z: 0.78, rx: 0.13, rz: 0.18, rot: 0.2, h: 0.12 },
+  { x: 0.84, z: -0.84, rx: 0.2, rz: 0.14, rot: 2.4, h: 0.17 },
+  { x: -0.34, z: -0.88, rx: 0.16, rz: 0.1, rot: 0.1, h: 0.1 },
 ];
 // The fallen branch, from end to end.
 const LOG = { ax: -0.62, az: -0.52, bx: 0.52, bz: -0.44, r: 0.125 };
@@ -52,10 +56,10 @@ export class Terrain {
   constructor(floatLinear: boolean) {
     // Food grows best in a few dozen spots, so that there is something for the veins to connect.
     const spots: { x: number; z: number; r: number; a: number }[] = [];
-    for (let k = 0; spots.length < 46 && k < 4000; k++) {
+    for (let k = 0; spots.length < 62 && k < 4000; k++) {
       const x = h2(k, 1.7) * 2 - 1;
       const z = h2(k, 9.1) * 2 - 1;
-      if (Math.hypot(x, z) > 0.9 || Math.hypot(x - POOL.x, z - POOL.z) < POOL.r) continue;
+      if (Math.hypot(x - POOL.x, z - POOL.z) < POOL.r) continue;
       if (spots.some((s) => Math.hypot(s.x - x, s.z - z) < 0.17)) continue;
       spots.push({ x, z, r: 0.03 + 0.035 * h2(k, 4.4), a: 0.6 + 0.4 * h2(k, 6.2) });
     }
@@ -147,6 +151,7 @@ export class Terrain {
       ? new THREE.DataTexture(data as Float32Array<ArrayBuffer>, N, N, THREE.RGBAFormat, THREE.FloatType)
       : new THREE.DataTexture(Uint16Array.from(data, (v) => THREE.DataUtils.toHalfFloat(v)), N, N, THREE.RGBAFormat, THREE.HalfFloatType);
     texture.minFilter = texture.magFilter = THREE.LinearFilter;
+    texture.wrapS = texture.wrapT = THREE.MirroredRepeatWrapping;
     texture.needsUpdate = true;
     return texture;
   }
@@ -183,7 +188,7 @@ export class Terrain {
     ).normalize();
   }
 
-  /** Where a ray meets the ground, or null when it misses the jar. */
+  /** Where a ray meets the ground, or null outside the living patch. */
   hit(ray: THREE.Ray): THREE.Vector3 | null {
     const p = new THREE.Vector3();
     const { origin: o, direction: d } = ray;
@@ -193,7 +198,7 @@ export class Terrain {
     if (t < 0) t = 0;
     for (; t < end; t += 0.006) {
       ray.at(t, p);
-      if (Math.hypot(p.x, p.z) > 0.985) continue;
+      if (Math.max(Math.abs(p.x), Math.abs(p.z)) > 0.995) continue;
       if (p.y <= Math.max(WATER, this.height(p.x, p.z))) return p;
     }
     return null;
