@@ -516,7 +516,10 @@ in float vT;
 out vec4 o;
 void main() {
   vec3 n = normalize(vN), v = normalize(uCam - vP);
-  vec3 alb = mix(vec3(0.3, 0.33, 0.42), vec3(0.62, 0.58, 0.55), vT);
+  // Scales give springtails a sheen that shifts with the angle.
+  vec3 alb = mix(vec3(0.17, 0.2, 0.31), vec3(0.5, 0.47, 0.46), vT);
+  float rim = 1.0 - max(dot(n, v), 0.0);
+  alb += (0.5 + 0.5 * cos(vec3(0.0, 1.6, 3.4) + 5.0 * rim)) * rim * 0.22;
   float li = texture(tLight, vP.xz * 0.5 + 0.5).r;
   o = vec4(alb * (uSunCol * li * max(dot(n, uSunDir), 0.0) + ambient(n) + warmth(vP, n, 0.4)) + (uSunCol * li * ggx(n, v, uSunDir, 0.35) + 0.08 * uSkyCol), 1.0);
 }
@@ -531,7 +534,7 @@ uniform vec3 uTint, uTint2;
 uniform float uLeaf, uGlow, uNight;
 void main() {
   // A leaf right before the lens would hide everything.
-  if (hash21(gl_FragCoord.xy) > smoothstep(0.3, 0.55, distance(uCam, vP))) discard;
+  if (uLeaf > 0.9 && hash21(gl_FragCoord.xy) > smoothstep(0.3, 0.55, distance(uCam, vP))) discard;
   vec3 v = normalize(uCam - vP), n = normalize(vN);
   if (dot(n, v) < 0.0) n = -n;
   vec3 alb = mix(uTint, uTint2, vnoise(vP.xz * 40.0));

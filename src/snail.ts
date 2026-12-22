@@ -119,13 +119,24 @@ ${lighting}
 in vec3 vP, vN, vL;
 in vec2 vPart;
 out vec4 o;
+/** Tubercles: domes with grooves between them. */
+float tubercles(vec3 p) {
+  vec2 q = vec2(p.x * 62.0, atan(p.z, p.y + 0.01) * 5.5), c = floor(q);
+  float d = 1.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 k = c + vec2(i, j);
+    d = min(d, length(k + 0.2 + 0.6 * vec2(hash21(k), hash21(k + 31.0)) - q));
+  }
+  return 1.0 - smoothstep(0.1, 0.75, d);
+}
 void main() {
   vec3 v = normalize(uCam - vP), n = normalize(vN);
   if (dot(n, v) < 0.0) n = -n;
   vec4 li = texture(tLight, vP.xz * 0.5 + 0.5);
   bool shell = vPart.x > 0.5 && vPart.x < 1.5;
   vec3 alb;
-  float gloss, wrap = 0.35;
+  float gloss, wrap = 0.35, wet = 0.0;
+  vec3 coat = n;
   if (shell) {
     float grow = vnoise(vec2(vPart.y * 420.0, 1.0));
     float side = vL.z + 0.10 * (1.0 - exp(-0.155 * vPart.y * 19.5));
@@ -138,13 +149,20 @@ void main() {
     gloss = 0.8;
   } else {
     // Rows of soft tubercles, darker along the back.
-    float skin = vnoise3(vL * vec3(70.0, 95.0, 95.0)) * 0.6 + vnoise3(vL * 210.0) * 0.4;
-    alb = mix(vec3(0.12, 0.09, 0.062), vec3(0.25, 0.195, 0.135), smoothstep(0.3, 0.7, skin));
+    float skin = tubercles(vL);
+    alb = mix(vec3(0.075, 0.05, 0.034), vec3(0.3, 0.215, 0.14), smoothstep(0.0, 0.8, skin));
+    alb *= 0.85 + 0.3 * vnoise3(vL * 40.0);
     alb *= mix(1.15, 0.7, smoothstep(0.04, 0.16, vL.y));
     if (vPart.x > 2.5) alb = vec3(0.01);
-    float bump = 0.22;
-    n = normalize(n + bump * (vec3(vnoise3(vL * 150.0), vnoise3(vL * 150.0 + 7.0), vnoise3(vL * 150.0 + 19.0)) - 0.5) * 1.6);
-    gloss = 1.0;
+    vec3 dx = dFdx(vP), dy = dFdy(vP), r1 = cross(dy, n), r2 = cross(n, dx);
+    float det = dot(dx, r1), high = skin * 0.0035;
+    // Bumps fade out where they are finer than the pixels.
+    float fine = smoothstep(0.012, 0.004, length(dx) + length(dy));
+    n = normalize(abs(det) * n - sign(det) * fine * (dFdx(high) * r1 + dFdy(high) * r2) + 1e-12 * n);
+    // A film of mucus lies over the bumps and evens them out.
+    coat = normalize(mix(n, coat, 0.6));
+    gloss = 0.6;
+    wet = 1.0;
     wrap = 0.6;
   }
   float d = clamp((dot(n, uSunDir) + wrap) / (1.0 + wrap), 0.0, 1.0);
@@ -154,6 +172,10 @@ void main() {
   if (!shell) col += alb * vec3(1.0, 0.7, 0.45) * uSunCol * sun * 0.5 * pow(max(dot(-v, uSunDir), 0.0), 2.0);
   float f = 0.04 + 0.6 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
   col += (surroundings(reflect(-v, n)) * f * ground + uSunCol * sun * (ggx(n, v, uSunDir, 0.2) + 0.4 * ggx(n, v, uSunDir, 0.42))) * gloss;
+  if (wet > 0.0) {
+    float fc = 0.03 + 0.8 * pow(1.0 - max(dot(coat, v), 0.0), 4.0);
+    col += surroundings(reflect(-v, coat)) * (fc + 0.05) * ground + uSunCol * sun * 1.3 * ggx(coat, v, uSunDir, 0.13);
+  }
   o = vec4(col, 1.0);
 }
 `;
