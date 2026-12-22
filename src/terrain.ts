@@ -80,7 +80,7 @@ export class Terrain {
           const v = (-(x - s.x) * n + (z - s.z) * c) / s.rz;
           const d = u * u + v * v + (fbm(x * 7 + s.x * 9, z * 7) - 0.48) * 0.55;
           if (d >= 1) continue;
-          const top = s.h * (1 - d) ** 0.68 + (fbm(x * 22, z * 22) - 0.48) * 0.018 - 0.01;
+          const top = s.h * (1 - Math.max(0, d) ** 1.35) ** 0.92 + (fbm(x * 22, z * 22) - 0.48) * 0.018 - 0.01;
           if (top > y) {
             stone = Math.max(stone, smooth(0, 0.014, top - y));
             y = top;

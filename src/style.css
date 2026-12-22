@@ -61,3 +61,6 @@ dialog button:hover { background: #47583b; }
 /* Nobody has moved for a while: only the moss is left. */
 .watching :is(.panel, .controls, .finds):not(:focus-within) { opacity: 0; }
 .watching .river { opacity: 0.35; }
+
+canvas#jar { opacity: 0; transition: opacity 2.5s; }
+[data-ready] canvas#jar { opacity: 1; }

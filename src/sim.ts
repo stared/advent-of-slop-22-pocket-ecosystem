@@ -512,6 +512,24 @@ export class Sim {
     this.skins.reverse();
   }
 
+  /** Soft blots under what lies still: x, z, radius, strength. Drawn once. */
+  contact(blots: number[]): THREE.Texture {
+    const size = 1024;
+    const target = new THREE.WebGLRenderTarget(size, size, { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.MirroredRepeatWrapping, wrapT: THREE.MirroredRepeatWrapping, depthBuffer: false });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(blots), 4));
+    const points = new THREE.Points(g, new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false, transparent: true, blending: THREE.AdditiveBlending,
+      vertexShader: `precision highp float; in vec4 position; out float vA; void main() { vA = position.w; gl_PointSize = max(3.0, ${size}.0 * position.z); gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+      fragmentShader: 'precision highp float; in float vA; out vec4 o; void main() { float d = length(gl_PointCoord - 0.5) * 2.0; o = vec4(vec3(vA * smoothstep(1.0, 0.25, d)), 1.0); }',
+    }));
+    points.frustumCulled = false;
+    this.renderer.setRenderTarget(target);
+    this.renderer.clear();
+    this.renderer.render(points, this.camera);
+    return target.texture;
+  }
+
   light(time = 0): void {
     this.lightMaterial.uniforms.uTime!.value = time;
     this.renderer.setRenderTarget(this.occTarget);

@@ -52,6 +52,8 @@ const start = (): void => {
     camera.updateProjectionMatrix();
     world.shared.uScale!.value = (h * scale) / Math.tan((camera.fov * Math.PI) / 360) / 2;
   };
+  // A lost context takes the whole patch with it, so begin again.
+  canvas.addEventListener('webglcontextlost', () => setTimeout(() => location.reload(), 1500));
   addEventListener('resize', resize);
   resize();
 

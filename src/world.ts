@@ -70,6 +70,7 @@ ${slimeGlsl}
 in vec3 vP;
 out vec4 o;
 uniform float uTime, uNight;
+uniform sampler2D tContact;
 
 /** The bare ground at a point: colour, and how wet it is. */
 vec4 substrate(vec2 at, vec2 lay, float y, float fine) {
@@ -118,6 +119,9 @@ void main() {
   vec3 sun = uSunCol * li.r;
   float T = thick(uv);
   float cover = smoothstep(0.02, 0.2, T);
+  float shade = exp(-texture(tContact, uv).r * (1.0 - 0.6 * cover));
+  ao *= shade;
+  sun *= mix(shade, 1.0, 0.25);
 
   vec2 e = vec2(1.0 / 800.0, 0.0);
   vec4 b = build(uv);
@@ -689,7 +693,7 @@ export class World {
     this.shared = {
       uSunDir: u(sunDir), uSunCol: u(new THREE.Color()), uSkyCol: u(new THREE.Color()), uGroundCol: u(new THREE.Color()),
       uFog: u(new THREE.Color()), uTop: u(new THREE.Color()), uNight: u(0),
-      tLight: u(sim.lightMap), tTrail: u(null), tTraits: u(null), uMean: u(new THREE.Vector4()), uSpread: u(new THREE.Vector4(1, 1, 1, 1)), tEnv: u(null), tOsc: u(null),
+      tLight: u(sim.lightMap), tContact: u(null), tTrail: u(null), tTraits: u(null), uMean: u(new THREE.Vector4()), uSpread: u(new THREE.Vector4(1, 1, 1, 1)), tEnv: u(null), tOsc: u(null),
       tSurface: u(terrain.surfaceTexture), tHabitat: u(terrain.habitatTexture),
       uWarm: u(sim.warm), uWarmPos: u(new THREE.Vector3()), uCam: u(new THREE.Vector3()), uTime: u(0), uScale: u(1000), uDamp: u(0), uRain: u(0),
     };
@@ -846,6 +850,10 @@ export class World {
         if (p === null) continue;
         a.push(x, z, p[0], Math.random() * TAU);
         b.push(p[1], p[2], Math.random(), p[3]);
+        // Pebbles sit in their shade, leaves and twigs hover a little over theirs.
+        if (kind === 1) blots.push(x, z, p[0] * 1.75, 1.3);
+        if (kind === 0) blots.push(x, z, p[0] * 1.9, 0.9);
+        if (kind === 3) for (const s of [-0.7, -0.25, 0.25, 0.7]) blots.push(x + Math.cos(a.at(-1)!) * s * p[0], z + Math.sin(a.at(-1)!) * s * p[0], 0.012, 0.7);
       }
       const g = new THREE.InstancedBufferGeometry().copy(shape as THREE.InstancedBufferGeometry);
       g.setAttribute('iA', new THREE.InstancedBufferAttribute(new Float32Array(a), 4));
@@ -853,6 +861,7 @@ export class World {
       g.instanceCount = a.length / 4;
       add(g, looseVertex, looseFragment, { uKind: { value: kind } }, { side: THREE.DoubleSide });
     };
+    const blots: number[] = [];
     const t = this.terrain;
     const steep = (x: number, z: number): number => 1 - t.normal(x, z).y;
 
@@ -902,6 +911,8 @@ export class World {
       const wet = m > 0.5 || (m < 0.2 && t.height(x, z) > 0.05);
       return !wet || t.isWater(x, z) ? null : [0.0012 + 0.0022 * Math.random() ** 2, 0, m > 0.5 ? -0.013 - 0.006 * Math.random() : -0.0005, m > 0.5 ? 1 : 0.6];
     });
+    for (const [x, z, h] of MUSHROOMS) blots.push(x, z, h * 0.5, 0.8);
+    this.shared.tContact!.value = this.sim.contact(blots);
   }
 
   private plants(add: (g: THREE.BufferGeometry, v: string, f: string, own?: Uniforms, more?: Partial<THREE.ShaderMaterialParameters>) => THREE.Mesh): void {
@@ -972,7 +983,7 @@ export class World {
         if (shades < 1400) occ.setXYZ(shades++, h.x, h.z, size * 0.5 * grow * (1 - wither));
       }
     }
-    for (const r of [0.05, 0.035]) occ.setXYZ(shades++, this.snail.x, this.snail.z, r * 1.6);
+    for (const r of [0.05, 0.035]) occ.setXYZ(shades++, this.snail.x, this.snail.z, r * 2.4);
     for (let k = shades; k < 1400; k++) occ.setXYZ(k, 9, 9, 0);
     occ.needsUpdate = true;
     this.bodies.forEach((body, k) => {
