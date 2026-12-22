@@ -90,7 +90,9 @@ export class Panel {
     this.say(
       touch ? 'Warm it with your finger' : 'Warm it with your pointer',
       null,
-      `Slime comes to it, and life runs faster there. ${touch ? 'Hold on' : 'Press and hold'} to let the generations race. ${touch ? 'Swipe to look around, pinch' : 'Drag to look around, scroll'} to come closer.`,
+touch
+        ? 'Slime comes to it. Tap to sow spores, hold to let the generations race, swipe to look around, pinch to come closer.'
+        : 'Slime comes to it. Click to sow spores, hold to let the generations race, drag to look around, scroll to come closer.',
     );
   }
 

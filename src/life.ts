@@ -13,7 +13,7 @@ export type Fruiting = {
   heads: { x: number; y: number; z: number; size: number; turn: number; lean: number; delay: number }[];
 };
 export type Springtail = { x: number; z: number; y: number; heading: number; walk: number; hop: number; hx: number; hz: number; meal: number; cargo: Genome | null };
-export type Spore = { x: number; y: number; z: number; tx: number; tz: number; age: number; life: number; genome: Genome; fertile: boolean; seed: number };
+export type Spore = { x: number; y: number; z: number; tx: number; tz: number; age: number; life: number; genome: Genome; fertile: boolean; seed: number; sown?: boolean };
 
 export const RIPE = 620;
 export const BURST = 1150;
@@ -238,6 +238,26 @@ export class Life {
     this.onEvent('burst', f.genome.tag, f.x);
   }
 
+  /** Sows spores by hand, of the genus that is rarest now. Returns its tag, or null over water. */
+  plant(x: number, z: number): number | null {
+    if (this.terrain.isWater(x, z)) return null;
+    const rare = this.held.indexOf(Math.min(...this.held));
+    // Sown again before it shows in the census, the next one is another.
+    this.held[rare]! += 0.05;
+    const genome = randomGenome(((rare + between(-0.15, 0.15)) / 8) * TAU);
+    const y = Math.max(WATER, this.terrain.height(x, z));
+    for (let k = 0; k < 60; k++) {
+      const r = 0.05 * Math.sqrt(Math.random());
+      const an = Math.random() * TAU;
+      const [tx, tz] = [x + Math.cos(an) * r, z + Math.sin(an) * r];
+      this.spores.push({
+        x: x + (tx - x) * 0.4, z: z + (tz - z) * 0.4, y: y + between(0.1, 0.22), tx: k === 0 ? x : tx, tz: k === 0 ? z : tz,
+        age: -k * 0.5, life: between(75, 130), genome, fertile: k === 0, seed: Math.random() * 99, sown: true,
+      });
+    }
+    return genome.tag;
+  }
+
   /** `dt` is in simulation steps. */
   update(dt: number, warmX: number, warmZ: number, warm: number): void {
     for (const f of this.fruitings) {
@@ -263,10 +283,10 @@ export class Life {
       s.z += (s.tz - s.z) * pull + dt * 0.0011 * Math.cos(s.age * 0.017 + s.seed * 2) * (1 - t);
       const ground = Math.max(WATER, this.terrain.height(s.x, s.z));
       const lift = 0.42 * Math.sin(Math.PI * Math.min(1, t) ** 0.7) * (0.5 + 0.5 * Math.abs(Math.sin(s.seed)));
-      s.y += (ground + 0.004 + lift - s.y) * Math.min(1, 0.03 * dt);
+      s.y += (ground + 0.004 + (s.sown ? 0 : lift) - s.y) * Math.min(1, 0.03 * dt);
       if (t < 1) continue;
       if (s.fertile) {
-        this.germinate(s.genome, s.x, s.z, 160);
+        this.germinate(s.genome, s.x, s.z, s.sown ? 420 : 160);
         this.onEvent('land', s.genome.tag, s.x);
       }
       this.spores.splice(k, 1);

@@ -4,6 +4,7 @@ Day 22 of [Advent of AI Slop](https://advent-of-slop.quesma.com/day/22/): a patc
 floor on which slime moulds forage, fuse, fight, fruit and evolve.
 
 - **Move** over the ground to warm it: slime comes to it, and life there runs faster and mutates more.
+- **Click** to sow spores of the rarest kind.
 - **Press and hold** (or hold space) to let the generations race.
 - **Drag** to look around; scroll or pinch to come closer.
 

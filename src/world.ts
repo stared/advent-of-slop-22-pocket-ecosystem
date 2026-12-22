@@ -196,7 +196,7 @@ void main() {
     float wrap = clamp((dot(n, uSunDir) + 0.6) / 1.6, 0.0, 1.0);
     // On the far side of a vein the light that went in comes out.
     float exits = pow(clamp(0.5 - 0.5 * dot(normalize(n.xz + 1e-5), normalize(uSunDir.xz)), 0.0, 1.0), 2.0) * (1.0 - n.y) * 2.2;
-    vec3 scatter = body * (sun * (wrap * 0.8 + exits) + ambient(n) * mix(ao, 1.0, 0.4) * 1.2 + warmth(vP, n, 0.7) * 1.2);
+    vec3 scatter = body * (sun * (wrap * 0.8 + exits) + ambient(n) * mix(ao, 1.0, 0.4) * 1.2 + warmth(vP, n, 0.7) * 0.7);
     scatter += hue * uNight * (0.04 + 0.07 * T * (0.5 + 0.5 * os.x));
     // The floor under it is lit by the glow inside.
     vec3 floorLit = alb * (sun * 0.9 + ambient(n) * ao + scatter * 0.6) * 2.2 + scatter * 0.16;
@@ -207,7 +207,7 @@ void main() {
     gel += (1.0 - 0.65 * slow) * sun * (ggx(n, v, uSunDir, 0.13) + 0.5 * ggx(n, v, uSunDir, 0.32));
     col = mix(dry, gel, cover);
   }
-  col += (hue * cover + vec3(0.5, 0.3, 0.12)) * os.z * 0.4;
+  col += hue * cover * os.z * 0.7;
   o = vec4(col, 1.0);
 }
 `;

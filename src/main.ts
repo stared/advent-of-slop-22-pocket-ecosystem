@@ -5,6 +5,7 @@ import { Post } from './post';
 import { GRAZE, Sim } from './sim';
 import { Sound } from './sound';
 import { Terrain } from './terrain';
+import { GENERA, genus } from './strains';
 import { Panel } from './ui';
 import { World } from './world';
 
@@ -113,7 +114,6 @@ const start = (): void => {
       held = true;
       pressed = { x: e.clientX, y: e.clientY, at: performance.now() };
       sim.pulse.set(over.x, over.z, 0, 1);
-      sound.note(life.agents[0]?.tag ?? 0, over.x, 0.6, -1);
     }
     canvas.classList.toggle('turning', turning);
   });
@@ -138,6 +138,14 @@ const start = (): void => {
     place(e);
   });
   const release = (e: PointerEvent): void => {
+    // A short click sows.
+    if (e.type === 'pointerup' && held && touches.size === 1 && performance.now() - pressed.at < 280 && over !== null) {
+      const tag = life.plant(over.x, over.z);
+      if (tag !== null) {
+        panel.news(`You sowed ${GENERA[genus(tag)]}.`, tag);
+        sound.note(tag, over.x, 0.8, 1);
+      }
+    }
     touches.delete(e.pointerId);
     held = false;
     pinch = 0;
