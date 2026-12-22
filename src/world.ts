@@ -222,10 +222,10 @@ void main() {
   }
   col += hue * cover * os.z * 0.7;
   // Where strangers meet both sides die back, and the front froths: bubbles swell, crowd and burst.
-  float clash = smoothstep(0.03, 0.2, T) * smoothstep(0.93, 0.6, length(tr.yz) / max(tr.x, 1e-4)) * smoothstep(1.9, 0.9, away);
+  float clash = smoothstep(0.03, 0.2, T) * smoothstep(0.93, 0.6, length(tr.yz) / max(tr.x, 1e-4)) * smoothstep(1.9, 0.9, away) * smoothstep(0.35, 0.65, tilt.y);
   if (clash > 0.01) {
     for (int layer = 0; layer < 2; layer++) {
-      vec2 cp = (vP.xz + lay) * (layer == 0 ? 95.0 : 190.0) + float(layer) * 7.3, ci = floor(cp);
+      vec2 cp = vP.xz * (layer == 0 ? 95.0 : 190.0) + float(layer) * 7.3, ci = floor(cp);
       for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
         vec2 c = ci + vec2(i, j);
         float own = hash21(c + 5.0), beat = uTime * (0.25 + 0.35 * own) + own * 9.0, age = fract(beat);

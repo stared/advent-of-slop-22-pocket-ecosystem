@@ -115,6 +115,19 @@ export class Life {
     this.sim.sow({ x, z, r: 0.014, chance: Math.min(0.05, wanted / empty / 10), genome }, 10);
   }
 
+  /** Where strangers press on each other most, near the middle of the patch, or null at peace. */
+  front(): { x: number; z: number } | null {
+    const near = this.agents.filter((a) => Math.hypot(a.x, a.z) < 0.6);
+    let best: Agent | null = null;
+    let most = 2;
+    for (const a of near) {
+      let foes = 0;
+      for (const b of near) if (Math.abs(a.x - b.x) < 0.035 && Math.abs(a.z - b.z) < 0.035 && Math.cos(a.tag - b.tag) < 0.3) foes++;
+      if (foes > most) [most, best] = [foes, a];
+    }
+    return best;
+  }
+
   /** The patch now, to compare with later. */
   snapshot(): Snapshot {
     const n = Math.max(1, this.agents.length);

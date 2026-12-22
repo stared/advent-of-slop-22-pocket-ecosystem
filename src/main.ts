@@ -274,12 +274,12 @@ const start = (): void => {
   let nextVisit = 24;
   let wandering = 0;
   /** Whether a fern would stand between the camera and a place, seen from where the camera turns now. */
-  const screened = (x: number, z: number): boolean => FERNS.some(([fx, fz]) => {
+  const screened = (x: number, z: number, far: number): boolean => FERNS.some(([fx, fz]) => {
     // The camera is turning, so look a little ahead of it.
     const turn = goal.turn + 0.2;
     const along = (fx - x) * Math.sin(turn) + (fz - z) * Math.cos(turn);
     const aside = Math.abs((fx - x) * Math.cos(turn) - (fz - z) * Math.sin(turn));
-    return along > 0.08 && along < 1.3 && aside < 0.38;
+    return along > 0.08 && along < far + 0.2 && aside < 0.38;
   });
   const wander = (dt: number): void => {
     document.body.classList.toggle('watching', clock - Math.max(lastTouch, lastMove) > 12 && opening === 0 && clock > 40);
@@ -290,9 +290,14 @@ const start = (): void => {
     goal.turn += dt * 0.025;
     if (clock < nextVisit) return;
     nextVisit = clock + 17;
-    const sights = life.fruitings.filter((f) => f.age > 200 && f.age < BURST && Math.max(Math.abs(f.x), Math.abs(f.z)) < 0.65 && !screened(f.x, f.z));
+    const sights = life.fruitings.filter((f) => f.age > 200 && f.age < BURST && Math.max(Math.abs(f.x), Math.abs(f.z)) < 0.65 && !screened(f.x, f.z, 1.1));
     const sight = goal.far > 1.7 ? sights[Math.floor(Math.random() * sights.length)] : undefined;
-    if (sight === undefined) Object.assign(goal, { x: -0.08, z: 0.02, far: 1.95, tilt: 0.52 });
+    // Or a front between two strains, from above, or the snail.
+    const other = goal.far > 1.7 ? Math.random() : 1;
+    const front = other < 0.4 ? life.front() : null;
+    if (front !== null && !screened(front.x, front.z, 0.35)) Object.assign(goal, { x: front.x, z: front.z, far: 0.42 + Math.random() * 0.15, tilt: 0.85 + Math.random() * 0.35 });
+    else if (other < 0.55 && !screened(world.snail.x, world.snail.z, 0.55)) Object.assign(goal, { x: world.snail.x, z: world.snail.z, far: 0.6, tilt: 0.4 });
+    else if (sight === undefined) Object.assign(goal, { x: -0.08, z: 0.02, far: 1.95, tilt: 0.52 });
     else Object.assign(goal, { x: sight.x, z: sight.z, far: 0.8 + Math.random() * 0.4, tilt: 0.42 + Math.random() * 0.25 });
   };
 
