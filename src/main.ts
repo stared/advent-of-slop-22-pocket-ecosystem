@@ -368,8 +368,9 @@ const start = (): void => {
     const dt = Math.min(0.05, real);
     clock += dt;
     // Keep it smooth: first fewer pixels, then fewer steps when racing.
-    if (real < 0.3) {
-      const blend = 1 - Math.exp(-real * 1.5);
+    // Longer gaps are a hidden tab. One long frame is a hitch, and it takes a few in a row to count.
+    if (real < 2) {
+      const blend = 1 - Math.exp(-Math.min(real, 0.25) * 1.5);
       slow += ((real > limit ? 1 : 0) - slow) * blend;
       mean += (real - mean) * blend;
     }
