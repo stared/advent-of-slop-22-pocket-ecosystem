@@ -449,7 +449,7 @@ export class Sim {
 
     // Fruiting bodies seen from above, as soft blots, so that they cast some shade.
     const occ = new THREE.BufferGeometry();
-    occ.setAttribute('position', new THREE.BufferAttribute(new Float32Array(1024 * 3), 3));
+    occ.setAttribute('position', new THREE.BufferAttribute(new Float32Array(1400 * 3), 3));
     this.occluders = new THREE.Points(occ, make(
       'precision highp float; in float vA; out vec4 o; void main() { float d = length(gl_PointCoord - 0.5) * 2.0; o = vec4(vA * smoothstep(1.0, 0.0, d)); }',
       {},
