@@ -201,6 +201,8 @@ export class Life {
   observe(agents: Agent[], share: number): void {
     // What happens here and there keeps the pace of the patch, not of the bubble.
     const part = Math.min(1, this.elapsed / 24);
+    // What keeps the rare alive must not fall behind the race in the bubble.
+    const guard = Math.max(part, 0.6);
     this.elapsed = 0;
     this.agents = agents;
     this.share = share;
@@ -234,7 +236,7 @@ export class Life {
       let near = 0;
       for (let d = -1; d < 4; d++) near += bins[(k * 3 + d + 48) % 48]!;
       const target = Math.max(0, near - 0.16) * 8;
-      this.sim.blight[k]! += (target - this.sim.blight[k]!) * 0.02 * part;
+      this.sim.blight[k]! += (target - this.sim.blight[k]!) * 0.02 * guard;
     }
 
     const young = this.fruitings.filter((f) => f.age < RIPE).length;
@@ -265,7 +267,7 @@ export class Life {
     }
     // A wind-blown stranger, when the dish has grown too uniform or too empty.
     const diversity = 1 / bins.reduce((s, v) => s + v * v, 1e-6);
-    if (this.spores.length < 200 && Math.random() < part && (Math.random() < 0.012 || (this.held.some((v) => v < 0.02) && Math.random() < 0.05) || (diversity < 3.5 && Math.random() < 0.08) || (share < 0.05 && Math.random() < 0.5))) {
+    if (this.spores.length < 200 && Math.random() < guard && (Math.random() < 0.012 || (this.held.some((v) => v < 0.02) && Math.random() < 0.05) || (diversity < 3.5 && Math.random() < 0.08) || (share < 0.05 && Math.random() < 0.5))) {
       // Mostly of a kind that is missing here.
       const genome = randomGenome(((Math.random() < 0.8 ? this.held.indexOf(Math.min(...this.held)) : Math.floor(Math.random() * 8)) / 8) * TAU);
       const [tx, tz] = this.land();

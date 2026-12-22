@@ -51,7 +51,7 @@ const vec4 WAYS[8] = vec4[8](
 const float SPREAD[8] = float[8](0.0, 0.55, 0.75, 0.10, 0.8, 0.0, 0.0, 0.12);
 
 // Upkeep of each form: thin and flat ones have less to carry.
-const float UPKEEP[8] = float[8](0.72, 0.60, 0.73, 0.53, 0.57, 0.68, 0.7, 0.60);
+const float UPKEEP[8] = float[8](0.72, 0.60, 0.72, 0.53, 0.57, 0.68, 0.71, 0.65);
 
 // Dividing costs the same for the small as for the large, which favours waiting.
 #define DIVIDE 0.075
