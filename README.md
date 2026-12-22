@@ -36,4 +36,10 @@ What is invented is listed in the page, under "Field notes".
 ## How it was made
 
 Claude Opus 5.6 in Claude Code, from one prompt. Parameters were chosen by running variants side by side and comparing
-population, diversity and pictures. Tokens used: not recorded; `/usage` in the session shows them.
+population, diversity and pictures.
+
+Tokens, from `/usage` after the page was published:
+
+- Claude Opus 5.6: 101.3k output, 595 input, 3.7M cache read, 166.5k cache write
+- Claude Haiku 5.5, for 7 web searches: 7.1k output, 100.7k input
+- Estimated cost: $4.19
