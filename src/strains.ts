@@ -4,8 +4,8 @@ export const PALETTE: [number, number, number][] = [
   [0.76, 0.41, 0.15], // Leocarpus, amber
   [0.6, 0.19, 0.14], // Arcyria, brick red
   [0.8, 0.49, 0.44], // Lycogala, salmon
-  [0.42, 0.28, 0.41], // Cribraria, plum
-  [0.28, 0.39, 0.5], // Diachea, slate blue
+  [0.58, 0.34, 0.62], // Cribraria, purple
+  [0.27, 0.43, 0.62], // Diachea, blue
   [0.85, 0.82, 0.7], // Ceratiomyxa, cream
   [0.54, 0.54, 0.22], // Trichia, olive
 ];

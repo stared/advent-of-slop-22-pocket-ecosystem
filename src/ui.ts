@@ -122,7 +122,7 @@ export class Panel {
       if (at !== null) {
         // Two names about one place stand side by side.
         const crowded = last !== null && Math.abs(at[0] - last[0]) < 130 && Math.abs(at[1] - last[1]) < 34;
-        t.element.style.setProperty('--stem', crowded ? '5.2rem' : '2.4rem');
+        t.element.style.setProperty('--stem', crowded ? '6.4rem' : '4rem');
         t.element.style.transform = `translate(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px)`;
         last = at;
       }

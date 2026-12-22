@@ -89,7 +89,8 @@ export class Life {
     for (let k = 0; k < 8; k++) {
       const [x, z] = this.land((k / 8) * TAU + 0.3, k % 2 === 0 ? 0.68 : 0.34);
       const genome = randomGenome((k / 8) * TAU * 3 + 0.02);
-      this.sim.sow({ x, z, r: 0.05, chance: 0.0011, genome }, 12);
+      // Cushions grow slowly, so they begin with more.
+      this.sim.sow({ x, z, r: 0.05, chance: genus(genome.tag) === 3 ? 0.003 : 0.0011, genome }, 12);
       this.bank.push(genome);
     }
   }
@@ -209,8 +210,8 @@ export class Life {
     for (let k = 0; k < BINS; k++) {
       let near = 0;
       for (let d = -1; d < 4; d++) near += bins[(k * 3 + d + 48) % 48]!;
-      const target = Math.max(0, near - 0.18) * 6;
-      this.sim.blight[k]! += (target - this.sim.blight[k]!) * 0.012;
+      const target = Math.max(0, near - 0.16) * 8;
+      this.sim.blight[k]! += (target - this.sim.blight[k]!) * 0.02;
     }
 
     const young = this.fruitings.filter((f) => f.age < RIPE).length;
@@ -361,13 +362,13 @@ export class Life {
     if (this.held[rare]! < 0.06) this.sown.add(rare);
     const genome = randomGenome(((rare + between(-0.15, 0.15)) / 8) * TAU);
     const y = Math.max(WATER, this.terrain.height(x, z));
-    for (let k = 0; k < 60; k++) {
-      const r = 0.05 * Math.sqrt(Math.random());
+    for (let k = 0; k < 120; k++) {
+      const r = 0.075 * Math.sqrt(Math.random());
       const an = Math.random() * TAU;
       const [tx, tz] = [x + Math.cos(an) * r, z + Math.sin(an) * r];
       this.spores.push({
-        x: x + (tx - x) * 0.4, z: z + (tz - z) * 0.4, y: y + between(0.1, 0.22), tx: k === 0 ? x : tx, tz: k === 0 ? z : tz,
-        age: -k * 0.5, life: between(75, 130), genome, fertile: k === 0, seed: Math.random() * 99, sown: true,
+        x: x + (tx - x) * 0.5, z: z + (tz - z) * 0.5, y: y + between(0.03, 0.12), tx: k === 0 ? x : tx, tz: k === 0 ? z : tz,
+        age: -k * 0.12, life: between(45, 125), genome, fertile: k === 0, seed: Math.random() * 99, sown: true,
       });
     }
     return genome.tag;

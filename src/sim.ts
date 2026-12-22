@@ -37,21 +37,21 @@ const vec4 MOVE[8] = vec4[8](
   vec4(0.50, 0.55, 19.0, 1.1),  // Physarum: a net
   vec4(0.90, 0.60, 11.0, 1.0),   // Leocarpus: a fan, a sheet with a broad front
   vec4(0.80, 0.80, 10.0, 0.9),   // Arcyria: lace, a fine mesh
-  vec4(1.10, 1.00, 12.0, 0.6),  // Lycogala: cushions
+  vec4(1.50, 1.40, 13.0, 0.55),  // Lycogala: round cushions
   vec4(0.35, 0.40, 18.0, 1.7),  // Cribraria: long straight threads
   vec4(0.45, 0.45, 13.0, 1.2),  // Diachea: coils
   vec4(0.38, 0.75, 14.0, 1.0),  // Ceratiomyxa: branching coral
   vec4(1.00, 0.85, 25.0, 0.8)); // Trichia: a maze of broad folds
 // Curl, unrest, how soon a place feels crowded, dislike of old slime.
 const vec4 WAYS[8] = vec4[8](
-  vec4(0.0, 0.26, 0.22, 0.5), vec4(0.0, 0.5, 0.2, 0.9), vec4(0.0, 0.4, 0.2, 0.3), vec4(0.0, 0.4, 0.1, 0.1),
+  vec4(0.0, 0.26, 0.22, 0.5), vec4(0.0, 0.5, 0.2, 0.9), vec4(0.0, 0.4, 0.2, 0.3), vec4(0.22, 0.5, 0.05, 0.05),
   vec4(0.0, 0.08, 0.15, 0.7), vec4(0.075, 0.12, 0.25, 0.1), vec4(0.0, 0.4, 0.6, 2.2), vec4(0.0, 0.3, 0.3, 0.3));
 
 // Those that spread as sheets avoid each other's thickest parts: how much.
-const float SPREAD[8] = float[8](0.0, 0.55, 0.75, 0.45, 0.8, 0.0, 0.0, 0.12);
+const float SPREAD[8] = float[8](0.0, 0.55, 0.75, 0.10, 0.8, 0.0, 0.0, 0.12);
 
 // Upkeep of each form: thin and flat ones have less to carry.
-const float UPKEEP[8] = float[8](0.8, 0.5, 0.75, 0.8, 0.5, 0.78, 0.8, 0.72);
+const float UPKEEP[8] = float[8](0.72, 0.68, 0.78, 0.5, 0.64, 0.76, 0.7, 0.62);
 
 // Dividing costs the same for the small as for the large, which favours waiting.
 #define DIVIDE 0.075
@@ -207,7 +207,7 @@ void main() {
     // A small fragment has much surface for its volume, and dries out.
     + 0.003 * exp(-2.2 * t.x * smoothstep(0.72, 0.95, k))
     + unlike(a, b) + 0.0035 * uBlight[bin] + 0.0006 * uDay * texture(tLight, uv).r;
-  cost *= UPKEEP[kind];
+  cost *= 1.08 * UPKEEP[kind];
   if (asleep) cost *= 0.06;
   float hurt = 0.008 * stranger / (1.0 + 0.3 * stranger) * (0.3 + theirs) * (1.2 - 0.5 * b.y);
   float prey = 0.0075 * stranger / (1.0 + 0.3 * stranger) * b.y;

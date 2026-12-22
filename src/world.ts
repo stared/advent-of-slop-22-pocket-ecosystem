@@ -13,7 +13,7 @@ uniform vec4 uMean, uSpread;
 // The body of each genus: mass that does not show, gain, how flat, height.
 const vec4 BODY[8] = vec4[8](
   vec4(0.05, 1.0, 0.70, 1.0), vec4(0.02, 1.3, 0.45, 0.62), vec4(0.10, 1.6, 0.85, 0.7), vec4(0.12, 0.9, 0.62, 2.3),
-  vec4(0.10, 1.7, 0.95, 0.75), vec4(0.10, 1.2, 0.75, 1.25), vec4(0.08, 1.3, 0.8, 0.9), vec4(0.05, 1.0, 0.6, 1.35));
+  vec4(0.10, 1.7, 0.95, 0.95), vec4(0.10, 1.2, 0.75, 1.25), vec4(0.08, 1.3, 0.8, 0.9), vec4(0.05, 1.0, 0.6, 1.35));
 /** Of what lives here, how much is of one kind: strangers leave a furrow between them. */
 float oneKind(vec4 t) {
   if (t.x < 1e-3) return 1.0;
@@ -31,18 +31,6 @@ float foam(vec2 p) {
   }
   return d2 - d1;
 }
-/** Domes of many sizes, each grown to a share of its full size. */
-float cushions(vec2 p, float grown) {
-  vec2 id = floor(p), f = p - id;
-  float h = 0.0;
-  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
-    vec2 q = vec2(i, j);
-    float own = hash21(id + q + 13.0), r = (0.3 + 0.35 * own) * smoothstep(0.25 * own, 0.45 + 0.4 * own, grown);
-    float d = length(q + 0.2 + 0.6 * vec2(hash21(id + q), hash21(id + q + 57.0)) - f) / max(r, 1e-3);
-    if (d < 1.0) h = max(h, sqrt(1.0 - d * d) * (0.55 + 0.45 * own) * smoothstep(0.0, 0.2, r));
-  }
-  return h;
-}
 float thick(vec2 uv) {
   vec4 t = textureLod(tTrail, uv, 0.0);
   float m = t.x;
@@ -56,13 +44,13 @@ float thick(vec2 uv) {
     float d = foam(p * 38.0 + 0.5 * vnoise(p * 60.0));
     body = smoothstep(0.05, 0.45, m) * (0.9 * smoothstep(0.24, 0.05, d) + 0.05);
   } else if (kind == 3) {
-    // Cushions: round and apart, as large as what feeds them.
-    body = cushions(p * 23.0, smoothstep(0.02, 0.9, m));
+    // Cushions: smooth and round, full to the edge.
+    body = sqrt(smoothstep(0.14, 1.5, m)) * (0.92 + 0.12 * vnoise(p * 26.0));
   } else if (kind == 4) {
     // Threads: many, fine, side by side, and here and there they join.
     vec2 q = p * 17.0 + 1.3 * vec2(vnoise(p * 9.0), vnoise(p * 9.0 + 30.0));
     float a = abs(vnoise(q) - 0.5), c = abs(vnoise(q * 1.6 + 20.0) - 0.5), e = abs(vnoise(q * 2.3 + 50.0) - 0.5);
-    body = smoothstep(0.03, 0.4, m) * max(max(smoothstep(0.045, 0.0, a), 0.85 * smoothstep(0.06, 0.0, c)), 0.6 * smoothstep(0.075, 0.0, e));
+    body = smoothstep(0.03, 0.4, m) * max(max(smoothstep(0.075, 0.015, a), 0.9 * smoothstep(0.085, 0.015, c)), 0.7 * smoothstep(0.1, 0.02, e));
   } else {
     // No margin is even: it advances in lobes, and the body swells and thins along its way.
     float lobes = vnoise(p * 34.0 + 1.6 * vnoise(p * 13.0)), fringe = vnoise(p * 105.0 + 9.0);
@@ -70,6 +58,9 @@ float thick(vec2 uv) {
     // Ahead of the margin spreads a thin film, frayed like a wet edge.
     body = max(body, 0.13 * smoothstep(0.03, 0.3, m * (0.45 + 1.1 * lobes)));
   }
+  // What starves shrinks back to its core, and leaves no rags.
+  float fed = smoothstep(0.02, 0.3, t.w / m);
+  body *= mix(smoothstep(0.25, 0.7, body), 1.0, fed);
   vec4 wave = textureLod(tOsc, uv, 0.0);
   // Coils squeeze hard, so that beads run along them.
   return body * mix(0.45, 1.0, oneKind(t)) * (1.0 + (kind == 5 ? 0.42 : 0.2) * wave.x) * (1.0 + 0.5 * wave.z);
@@ -873,8 +864,8 @@ export class World {
     this.dust = new THREE.Points(dust, new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3, uniforms: this.shared, transparent: true, depthWrite: false,
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-      vertexShader: 'precision highp float; in vec3 position; in vec4 aC; uniform mat4 viewMatrix, projectionMatrix; uniform float uScale; out vec4 vC; void main() { vec4 p = viewMatrix * vec4(position, 1.0); vC = aC; gl_Position = projectionMatrix * p; gl_PointSize = clamp(uScale * 0.0042 / -p.z, 1.5, 14.0); }',
-      fragmentShader: 'precision highp float; in vec4 vC; out vec4 o; uniform vec3 uSunCol, uSkyCol; void main() { float a = smoothstep(1.0, 0.2, length(gl_PointCoord - 0.5) * 2.0) * vC.a; o = vec4(vC.rgb * (uSunCol * 0.5 + uSkyCol) * a, a * 0.8); }',
+      vertexShader: 'precision highp float; in vec3 position; in vec4 aC; uniform mat4 viewMatrix, projectionMatrix; uniform float uScale; out vec4 vC; void main() { vec4 p = viewMatrix * vec4(position, 1.0); vC = aC; gl_Position = projectionMatrix * p; gl_PointSize = clamp(uScale * 0.0042 * max(1.0, aC.w * 0.75) / -p.z, 1.5, 18.0); }',
+      fragmentShader: 'precision highp float; in vec4 vC; out vec4 o; uniform vec3 uSunCol, uSkyCol; void main() { float a = smoothstep(1.0, 0.2, length(gl_PointCoord - 0.5) * 2.0) * min(vC.a, 1.0); o = vec4(vC.rgb * (uSunCol * 0.5 + uSkyCol + max(vC.a - 1.0, 0.0) * 0.15) * a, a * 0.7); }',
     }));
     this.dust.frustumCulled = false;
     this.dust.renderOrder = 5;
@@ -1094,7 +1085,7 @@ export class World {
       if (spore.age < 0) continue;
       const [r, g, b] = strainRgb(spore.genome.tag);
       p.setXYZ(n, spore.x, spore.y, spore.z);
-      c.setXYZW(n, r, g, b, (spore.fertile ? 1 : 0.7) * Math.min(1, spore.age / 20, (spore.life - spore.age) / 40 + 0.05));
+      c.setXYZW(n, r, g, b, (spore.sown ? 2 : spore.fertile ? 1 : 0.7) * Math.min(1, spore.age / (spore.sown ? 5 : 20), (spore.life - spore.age) / 40 + 0.05));
       n++;
     }
     for (let k = 0; k < 70; k++) {
