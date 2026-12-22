@@ -93,6 +93,14 @@ void main() {
   hue = mix(mix(vec3(dot(hue, vec3(0.33))), hue, 0.62) * 0.8, hue, smoothstep(0.12, 0.6, energy));
   vec3 deep = pow(hue, vec3(1.35 + 0.6 * aggr)) * 0.85;
   vec3 body = mix(hue * 1.12 + 0.02, deep, smoothstep(0.35, 1.0, T));
+  // Shuttle streaming: granules slide along the vein, forth and back with the contraction wave.
+  vec2 w = vec2(1.0 / 300.0, 0.0);
+  vec2 slope = vec2(texture(tTrail, uv + w.xy).x - texture(tTrail, uv - w.xy).x, texture(tTrail, uv + w.yx).x - texture(tTrail, uv - w.yx).x);
+  vec2 run = vec2(-slope.y, slope.x) / (length(slope) + 0.4);
+  vec2 seat = vP.xz + run * os.x * 0.016;
+  float grains = smoothstep(0.5, 0.85, vnoise(seat * 230.0) * 0.65 + vnoise(seat * 520.0) * 0.45);
+  float macro = smoothstep(2.6, 0.9, distance(uCam, vP));
+  body *= 1.0 + macro * smoothstep(0.25, 0.7, T) * (grains * 0.5 - 0.16);
   float wrap = clamp((dot(n, uSunDir) + 0.55) / 1.55, 0.0, 1.0);
   float thin = 1.0 - smoothstep(0.1, 0.8, T);
   vec3 wetc = body * (sun * wrap * 0.95 + ambient(n) * mix(ao, 1.0, 0.35) * 1.15 + warmth(vP, n, 0.6) * 1.1);

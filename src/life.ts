@@ -47,6 +47,8 @@ export class Life {
   private bank: Genome[] = [];
   private gathers: { x: number; z: number; tag: number; left: number }[] = [];
   private nextDrop = 300;
+  private seen = 0;
+  private stride = 1;
 
   constructor(private readonly sim: Sim, private readonly terrain: Terrain) {
     // The first inoculum: eight strains, one of each colour, around the dish.
@@ -91,8 +93,13 @@ export class Life {
     const n = Math.max(1, agents.length);
     this.generation = generation / n;
     for (let k = 0; k < 48; k++) bins[k]! /= n;
-    this.history.push(bins);
-    if (this.history.length > 600) this.history.shift();
+    // The whole history stays, at half the detail each time it fills up.
+    if (this.seen++ % this.stride === 0) this.history.push(bins);
+    if (this.history.length > 720) {
+      for (let k = 0; k < 360; k++) this.history[k] = this.history[k * 2]!;
+      this.history.length = 360;
+      this.stride *= 2;
+    }
     // A parasite follows whoever is most common, and the rare are left alone.
     for (let k = 0; k < BINS; k++) {
       let near = 0;

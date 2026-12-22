@@ -1,5 +1,5 @@
-import type { Life } from './life';
-import { type Genome, TAU, describe, strainRgb } from './strains';
+import { BURST, type Life, RIPE } from './life';
+import { GENERA, type Genome, TAU, describe, strainRgb } from './strains';
 
 const css = (tag: number, k = 1): string => `rgb(${strainRgb(tag).map((v) => Math.round(v * 255 * k)).join(' ')})`;
 const find = <T extends Element>(selector: string): T => {
@@ -40,10 +40,26 @@ export class Panel {
 
   /** What to say before anything was touched, and over bare ground. */
   intro(): void {
-    this.say('Warm it with your pointer', null, 'Life runs faster under it. Press and hold to let the generations race. Drag outside the jar to turn it.');
+    const touch = matchMedia('(pointer: coarse)').matches;
+    this.say(
+      touch ? 'Warm it with your finger' : 'Warm it with your pointer',
+      null,
+      `Life runs faster under it. ${touch ? 'Hold on' : 'Press and hold'} to let the generations race. Drag outside the jar to turn it.`,
+    );
   }
 
-  strain(life: Life, at: ReturnType<typeof strainAt>): void {
+  /** What is under the pointer: a fruiting body, else the slime. */
+  point(life: Life, x: number, z: number): void {
+    const f = life.fruitings.find((b) => Math.hypot(b.x - x, b.z - z) < 0.06 && b.age > 150);
+    if (f === undefined) return this.strain(life, strainAt(life, x, z));
+    const stage =
+      f.age < RIPE ? 'The hungry have gathered here and are climbing up to fruit.'
+      : f.age < BURST ? 'Fruiting bodies, ripe. Each head is packed with spores.'
+      : 'Empty heads. The spores are on their way.';
+    this.say(`${GENERA[f.genus]}, in fruit`, f.genome.tag, stage);
+  }
+
+  private strain(life: Life, at: ReturnType<typeof strainAt>): void {
     if (at === null) return;
     const { name, traits } = describe(at, average(life.agents));
     const state = at.energy < 0.3 ? ' Starving.' : '';

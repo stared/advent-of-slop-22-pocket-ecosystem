@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import './style.css';
-import { Life } from './life';
+import { BURST, Life } from './life';
 import { Post } from './post';
 import { Sim } from './sim';
 import { Sound } from './sound';
 import { Terrain } from './terrain';
-import { Panel, strainAt } from './ui';
+import { Panel } from './ui';
 import { World } from './world';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#jar')!;
@@ -63,7 +63,6 @@ const start = (): void => {
   let inside = false;
   let held = false;
   let turning = false;
-  let touched = false;
   let lastTouch = -99;
   let haste = 0;
   let pinch = 0;
@@ -218,14 +217,31 @@ const start = (): void => {
         if (s === null) return;
         life.observe(s.agents, s.share);
         panel.draw(life);
-        if (touched) panel.strain(life, over === null ? null : strainAt(life, over.x, over.z));
+        if (over !== null) panel.point(life, over.x, over.z);
       });
     }
   };
 
+  // Left alone, the camera wanders: close to what is fruiting, then back to see the whole jar.
+  let nextVisit = 24;
+  let wandering = 0;
+  const wander = (dt: number): void => {
+    const alone = !calm && over === null && !turning && clock - lastTouch > 4;
+    if (!alone) nextVisit = Math.max(nextVisit, clock + 20);
+    wandering += ((alone && clock > nextVisit - 16 ? 1 : 0) - wandering) * (1 - Math.exp(-dt * 2));
+    if (!alone) return;
+    goal.turn += dt * 0.025;
+    if (clock < nextVisit) return;
+    nextVisit = clock + 17;
+    const sights = life.fruitings.filter((f) => f.age > 200 && f.age < BURST && Math.hypot(f.x, f.z) < 0.75);
+    const sight = goal.far > 2.5 ? sights[Math.floor(Math.random() * sights.length)] : undefined;
+    if (sight === undefined) Object.assign(goal, { x: 0, z: 0, far: 4.3, tilt: 0.46 });
+    else Object.assign(goal, { x: sight.x, z: sight.z, far: 1.05 + Math.random() * 0.7, tilt: 0.42 + Math.random() * 0.25 });
+  };
+
   const draw = (dt: number): void => {
-    if (!calm && clock - lastTouch > 4 && over === null) goal.turn += dt * 0.025;
-    const ease = 1 - Math.exp(-dt * 5);
+    wander(dt);
+    const ease = 1 - Math.exp(-dt * (5 - 4.55 * wandering));
     for (const k of ['turn', 'tilt', 'far', 'x', 'z'] as const) view[k] += (goal[k] - view[k]) * ease;
     const portrait = Math.max(1, 1.12 / camera.aspect);
     const far = view.far * (view.far > 2.5 ? portrait : 1 + (portrait - 1) * Math.max(0, (view.far - 1) / 1.5));
@@ -268,7 +284,6 @@ const start = (): void => {
     }
 
     over = turning ? null : pick();
-    if (over !== null && !touched) touched = true;
     const racing = held || spaceHeld;
     haste += ((racing ? 1 : 0) - haste) * (1 - Math.exp(-dt * 2.2));
     const heat = over === null ? 0 : held ? 1.6 : 0.75;
