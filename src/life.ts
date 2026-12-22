@@ -74,6 +74,8 @@ export class Life {
   /** Sown by hand but not yet counted, fading as the census catches up. */
   private readonly handful = new Float32Array(8);
   private readonly gone = new Array<boolean>(8).fill(false);
+  /** Genera that were rare when sown by hand, and are still to make their way. */
+  private readonly sown = new Set<number>();
   /** The genus that died out last. */
   private offered = -1;
   private leader = -1;
@@ -231,6 +233,12 @@ export class Life {
       this.quiet = 45;
       this.onNews(text, (k / 8) * TAU);
     };
+    for (const k of this.sown) {
+      if (this.held[k]! < 0.14) continue;
+      this.sown.delete(k);
+      this.gone[k] = false;
+      return say(`The ${GENERA[k]} you sowed has made it: ${Math.round(this.held[k]! * 100)}% of all slime here.`, k);
+    }
     for (let k = 0; k < 8; k++) {
       const share = this.held[k]!;
       if (!this.gone[k] && share < 0.004) {
@@ -318,6 +326,8 @@ export class Life {
     const rare = this.gone[this.offered] && this.handful[this.offered]! < 0.01 ? this.offered : seen.indexOf(Math.min(...seen));
     // Sown again before it shows in the census, the next one is another.
     this.handful[rare]! += 0.05;
+    // Remembered while it is rare, to tell when it has made its way.
+    if (this.held[rare]! < 0.06) this.sown.add(rare);
     const genome = randomGenome(((rare + between(-0.15, 0.15)) / 8) * TAU);
     const y = Math.max(WATER, this.terrain.height(x, z));
     for (let k = 0; k < 60; k++) {

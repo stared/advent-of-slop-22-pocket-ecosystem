@@ -32,6 +32,8 @@ export class Sound {
   private build(): void {
     const c = new AudioContext();
     this.context = c;
+    // Life stands still in a hidden tab, so let it be silent there.
+    document.addEventListener('visibilitychange', () => void (document.hidden ? c.suspend() : c.resume()));
     this.out = new GainNode(c, { gain: 0 });
     this.out.connect(new DynamicsCompressorNode(c)).connect(c.destination);
     // A room, from decaying noise.
