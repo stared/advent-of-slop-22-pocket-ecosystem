@@ -409,7 +409,13 @@ void main() {
   float li = texture(tLight, vP.xz * 0.5 + 0.5).r;
   vec3 deep = mix(vec3(0.05, 0.036, 0.014), vec3(0.008, 0.018, 0.012), clamp(depth * 16.0, 0.0, 1.0)) * (uSunCol * li + uSkyCol * 1.4);
   float a = clamp(1.0 - exp(-depth * 26.0), 0.0, 0.93);
-  vec3 col = deep * a + surroundings(reflect(-v, n)) * (f * 1.1 + 0.06) + uSunCol * li * ggx(n, v, uSunDir, 0.09);
+  // Stems and fern leaves around the bank stand dark in the mirror.
+  vec3 r = reflect(-v, n);
+  float az = atan(r.z, r.x);
+  float stems = smoothstep(0.52, 0.6, vnoise(vec2(az * 9.0, r.y * 1.3)) * 0.7 + vnoise(vec2(az * 31.0 + r.y * 4.0, r.y * 5.0)) * 0.4);
+  vec3 mirror = surroundings(r) * mix(1.0, 0.25, stems * smoothstep(0.95, 0.45, r.y));
+  mirror *= 0.22 + 0.78 * smoothstep(0.46, 0.62, fbm(r.xz / (0.35 + max(r.y, 0.0)) * 8.0 + 11.0));
+  vec3 col = deep * a + mirror * (f * 1.1 + 0.05) + uSunCol * li * ggx(n, v, uSunDir, 0.09);
   float edge = smoothstep(0.004, 0.0, depth);
   o = vec4(col + edge * 0.06 * uSkyCol, min(1.0, a + f));
 }

@@ -65,7 +65,7 @@ vec3 surroundings(vec3 r) {
   float gap = smoothstep(0.47, 0.6, leaves) * smoothstep(0.02, 0.5, r.y);
   vec3 c = mix(uGroundCol * 0.5, mix(uFog, uTop, 0.5), smoothstep(-0.2, 0.3, r.y));
   c += uSkyCol * gap * 2.6;
-  c += uSunCol * 0.7 * smoothstep(0.9, 0.99, dot(r, uSunDir)) * (0.3 + 0.7 * gap);
+  c += uSunCol * 0.7 * smoothstep(0.93, 0.998, dot(r, uSunDir)) * (0.06 + 0.94 * gap);
   return c;
 }
 vec3 ambient(vec3 n) { return mix(uGroundCol, uSkyCol, n.y * 0.5 + 0.5); }
