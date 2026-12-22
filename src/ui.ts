@@ -121,7 +121,7 @@ touch
   private strain(life: Life, at: ReturnType<typeof strainAt>): void {
     if (at === null) return;
     const { name, traits } = describe(at, average(life.agents));
-    const state = at.energy < 0.3 ? ' Starving.' : '';
+    const state = at.energy < 0.3 ? ' Starving, and drying into a crust.' : '';
     this.say(name, at.tag, `Generation ${Math.round(at.generation)}: ${traits}.${state}`);
   }
 

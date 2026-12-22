@@ -131,6 +131,8 @@ void main() {
   // Patterns are laid along the slope, or they would smear on the steep sides of stones.
   vec3 tilt = normalize(vec3(-gx, 16.0 * e.x, -gy));
   vec2 lay = -tilt.xz * vP.y * smoothstep(0.35, 0.8, length(tilt.xz)) * 1.6;
+  // Hungry slime dries into a crust, a sclerotium: dull, pale and crazed.
+  float crust = tr.x > 1e-3 ? smoothstep(0.3, 0.12, tr.w / tr.x) * cover : 0.0;
   float hx = relief(uv + e.xy, b) - relief(uv - e.xy, b), hy = relief(uv + e.yx, b) - relief(uv - e.yx, b);
   vec3 n = normalize(vec3(-hx, 4.0 * e.x, -hy));
 
@@ -178,7 +180,7 @@ void main() {
     // Light that passes is stained by what it passes; light that scatters comes back in the colour of the strain.
     float path = T * (1.0 + 0.7 * length(shift));
     vec3 through = exp(-(1.0 - min(hue, vec3(0.97))) * 2.5 * path);
-    float milk = mix(0.72, 0.97, full) * (1.0 - exp(-mix(0.75, 2.1, full) * path * path * path));
+    float milk = mix(mix(0.72, 0.97, full), 1.0, crust) * (1.0 - exp(-mix(0.75, 2.1, full) * path * path * path));
     vec2 w = vec2(1.0 / 300.0, 0.0);
     vec2 slope = vec2(texture(tTrail, uv + w.xy).x - texture(tTrail, uv - w.xy).x, texture(tTrail, uv + w.yx).x - texture(tTrail, uv - w.yx).x);
     vec2 run = vec2(-slope.y, slope.x) / (length(slope) + 0.4) * os.x * 0.016;
@@ -188,6 +190,17 @@ void main() {
     vec3 body = mix(hue, deep, 0.35 + 0.4 * T);
     // Hunters darken towards the thorns; the fast show the threads they run along.
     float tip = hunter > 0.0 ? thorns(vP.xz * 62.0) : 0.0;
+    if (crust > 0.01) {
+      vec2 cp = at * 85.0, ci = floor(cp);
+      float d1 = 9.0, d2 = 9.0;
+      for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+        vec2 c = ci + vec2(i, j);
+        float d = length(c + 0.15 + 0.7 * vec2(hash21(c), hash21(c + 17.0)) - cp);
+        if (d < d1) { d2 = d1; d1 = d; } else d2 = min(d2, d);
+      }
+      float crack = smoothstep(0.14, 0.02, d2 - d1);
+      body = mix(body, mix(hue * 0.55 + 0.07, hue * 0.12, crack), crust * 0.85);
+    }
     body = mix(body, deep * deep * 0.5 + 0.01, hunter * (0.25 + 0.6 * smoothstep(0.25, 0.7, tip)));
     vec2 flow = normalize(vec2(-slope.y, slope.x) + 1e-5);
     float thread = vnoise(vec2(dot(at, vec2(-flow.y, flow.x)) * 420.0, dot(at, flow) * 16.0));
@@ -203,8 +216,8 @@ void main() {
     vec3 gel = floorLit * through + scatter * milk;
     gel += (hue * 0.5 + 0.3) * (i1.y + 0.5 * i2.y) * close * T * (sun * 0.22 + uSkyCol * 0.3);
     float f = 0.055 + 0.945 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-    gel = mix(gel, surroundings(reflect(-v, n)), f * mix(ao, 1.0, 0.3) * (1.0 - 0.6 * slow));
-    gel += (1.0 - 0.65 * slow) * sun * (ggx(n, v, uSunDir, 0.13) + 0.5 * ggx(n, v, uSunDir, 0.32));
+    gel = mix(gel, surroundings(reflect(-v, n)), f * mix(ao, 1.0, 0.3) * (1.0 - 0.6 * slow) * (1.0 - 0.8 * crust));
+    gel += (1.0 - 0.65 * slow) * (1.0 - 0.85 * crust) * sun * (ggx(n, v, uSunDir, 0.13) + 0.5 * ggx(n, v, uSunDir, 0.32));
     col = mix(dry, gel, cover);
   }
   col += hue * cover * os.z * 0.7;
@@ -687,6 +700,7 @@ export class World {
   private readonly bugs: { mesh: THREE.Mesh; a: THREE.InstancedBufferAttribute; b: THREE.InstancedBufferAttribute };
   private readonly dust: THREE.Points;
   private readonly rain: THREE.Mesh;
+  private readonly shafts: THREE.Mesh;
 
   constructor(private readonly sim: Sim, private readonly terrain: Terrain, sunDir: THREE.Vector3, detail: number) {
     const u = (value: unknown): THREE.IUniform => ({ value });
@@ -772,6 +786,39 @@ export class World {
         transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
       });
       this.rain.renderOrder = 4;
+    }
+    {
+      // Shafts of light through the leaves, as soft sheets that lean with the sun.
+      const g = new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(1, 1, 1, 8) as unknown as THREE.InstancedBufferGeometry);
+      const at: number[] = [];
+      for (let k = 0; k < 16; k++) at.push(-1.5 + 3 * ((k * 0.618) % 1), -1.5 + 3 * ((k * 0.755) % 1), 0.08 + 0.2 * ((k * 0.37) % 1), k * 1.7);
+      g.setAttribute('iA', new THREE.InstancedBufferAttribute(new Float32Array(at), 4));
+      g.instanceCount = 16;
+      this.shafts = add(g, /* glsl */ `
+        ${common}
+        in vec3 position;
+        in vec4 iA;
+        uniform mat4 viewMatrix, projectionMatrix;
+        uniform vec3 uCam, uSunDir;
+        uniform float uTime;
+        out vec2 vQ;
+        out float vA;
+        void main() {
+          vec3 foot = vec3(iA.x + 0.05 * sin(uTime * 0.05 + iA.w), -0.05, iA.y);
+          vec3 lean = normalize(uSunDir + vec3(0.0, 0.25, 0.0));
+          vec3 p = foot + lean * (position.y + 0.5) * 1.9;
+          vec3 side = normalize(cross(lean, uCam - p));
+          vQ = vec2(position.x * 2.0, position.y + 0.5);
+          vA = (0.55 + 0.45 * sin(uTime * 0.13 + iA.w * 3.0)) * smoothstep(0.5, 1.4, distance(uCam, p));
+          gl_Position = projectionMatrix * viewMatrix * vec4(p + side * position.x * iA.z * (1.0 + 0.6 * vQ.y), 1.0);
+        }`, `${common}
+        in vec2 vQ; in float vA; out vec4 o; uniform vec3 uSunCol; uniform float uNight, uRain, uTime;
+        void main() {
+          float a = vA * exp(-vQ.x * vQ.x * 3.5) * smoothstep(1.0, 0.75, abs(vQ.x)) * smoothstep(0.0, 0.25, vQ.y) * smoothstep(1.0, 0.45, vQ.y);
+          a *= 0.7 + 0.3 * vnoise(vec2(vQ.x * 3.0, vQ.y * 2.0 - uTime * 0.03));
+          o = vec4(uSunCol * a * 0.05 * (1.0 - 0.8 * uNight) * (1.0 - uRain), 0.0);
+        }`, {}, { transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor });
+      this.shafts.renderOrder = 6;
     }
     const dust = new THREE.BufferGeometry();
     dust.setAttribute('position', new THREE.BufferAttribute(new Float32Array(1100 * 3), 3).setUsage(THREE.DynamicDrawUsage));
@@ -1015,6 +1062,16 @@ export class World {
       const r = 1.3 * Math.sqrt(((k * 7) % 70) / 70);
       p.setXYZ(n, Math.cos(a) * r, 0.1 + 0.5 * (0.5 + 0.5 * Math.sin(time * 0.06 + k * 1.7)) * 0.8, Math.sin(a) * r);
       c.setXYZW(n, 0.9, 0.85, 0.7, 0.22);
+      n++;
+    }
+    // Fireflies, each with its own rhythm.
+    const night = s.uNight!.value as number;
+    for (let k = 0; k < 14 && night > 0.55; k++) {
+      const x = 0.95 * Math.sin(time * 0.071 * (1 + (k % 4) * 0.21) + k * 2.3);
+      const z = 0.95 * Math.sin(time * 0.059 * (1 + (k % 3) * 0.27) + k * 4.1);
+      const beat = Math.max(0, Math.sin(time * (0.9 + (k % 5) * 0.13) + k * 1.9)) ** 5;
+      p.setXYZ(n, x, this.terrain.height(x, z) + 0.12 + 0.07 * Math.sin(time * 0.5 + k), z);
+      c.setXYZW(n, 14 * beat, 20 * beat, 3 * beat, (night - 0.55) * 2.2);
       n++;
     }
     this.dust.geometry.setDrawRange(0, n);
