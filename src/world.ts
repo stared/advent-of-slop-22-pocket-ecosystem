@@ -52,11 +52,13 @@ ${common}
 ${slimeGlsl}
 in vec3 position;
 uniform mat4 viewMatrix, projectionMatrix;
+uniform vec3 uCam;
 out vec3 vP;
 void main() {
   vP = vec3(position.x, 0.0, position.z);
   vec2 uv = position.xz * 0.5 + 0.5;
-  vP.y = relief(uv, build(uv));
+  // Thorns and wrinkles are only modelled up close; further away the shading does it.
+  vP.y = distance(uCam.xz, vP.xz) < 1.1 ? relief(uv, build(uv)) : textureLod(tSurface, uv, 0.0).x + 0.018 * thick(uv);
   gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0);
 }
 `;
@@ -70,20 +72,20 @@ out vec4 o;
 uniform float uTime, uNight;
 
 /** The bare ground at a point: colour, and how wet it is. */
-vec4 substrate(vec2 at, vec2 lay, float y) {
+vec4 substrate(vec2 at, vec2 lay, float y, float fine) {
   vec2 uv = at * 0.5 + 0.5, p = at + lay;
   vec4 s = texture(tSurface, uv);
   float wet = max(texture(tHabitat, uv).y, uDamp * (0.55 + 0.45 * smoothstep(0.4, 0.6, vnoise(p * 9.0))));
   float n1 = fbm(p * 26.0), n2 = fbm(p * 90.0 + 7.0), n3 = vnoise(p * 300.0);
   vec3 soil = mix(vec3(0.018, 0.012, 0.008), vec3(0.075, 0.047, 0.028), n1 * 0.7 + n2 * 0.5);
-  float crumb = vnoise(p * 420.0) * 0.6 + vnoise(p * 900.0) * 0.4;
+  float crumb = fine < 0.01 ? 0.5 : mix(0.5, vnoise(p * 420.0) * 0.6 + vnoise(p * 900.0) * 0.4, fine);
   soil *= 0.45 + 1.1 * crumb;
   soil = mix(soil, vec3(0.12, 0.085, 0.052), smoothstep(0.62, 0.72, vnoise(p * 190.0)) * 0.3 * n1);
   vec3 moss = mix(vec3(0.012, 0.028, 0.008), vec3(0.045, 0.08, 0.018), n1 * 0.6 + n2 * 0.5);
   vec3 stone = vec3(0.1);
   if (s.z > 0.01) {
     vec3 q = vec3(at.x, y, at.y);
-    float a = vnoise3(q * 17.0), b = vnoise3(q * 46.0), c = vnoise3(q * 130.0), d = vnoise3(q * 340.0);
+    float a = vnoise3(q * 17.0), b = vnoise3(q * 46.0), c = vnoise3(q * 130.0), d = fine < 0.01 ? 0.5 : mix(0.5, vnoise3(q * 340.0), fine);
     stone = mix(vec3(0.055, 0.06, 0.06), vec3(0.2, 0.195, 0.18), a * 0.5 + b * 0.35 + c * 0.25);
     stone *= 0.72 + 0.55 * d;
     // Lichen in round, pale crusts.
@@ -133,7 +135,7 @@ void main() {
   float depth = 0.021 * T;
   vec2 shift = into.xz / max(-into.y, 0.35);
   vec2 below = vP.xz + shift * depth * cover;
-  vec4 base = substrate(below, lay, vP.y);
+  vec4 base = substrate(below, lay, vP.y, smoothstep(2.3, 1.2, away));
   vec3 alb = base.rgb;
   float wet = base.a;
   float film = smoothstep(0.32, 0.95, en.x);
@@ -149,17 +151,20 @@ void main() {
   hue = mix(mix(vec3(dot(hue, vec3(0.33))), hue, 0.62) * 0.8, hue, smoothstep(0.12, 0.6, energy));
 
   // Ground, with the coloured shade that a neighbouring vein lets through.
-  float micro = 0.0035 * (1.0 - cover) * smoothstep(3.0, 1.0, away);
+  float micro = 0.0035 * (1.0 - cover) * smoothstep(2.0, 0.8, away) * (1.0 - 0.75 * wet);
   vec3 q0 = vP * 150.0;
   vec2 rise = vec2(hx, hy) / (4.0 * e.x) * 0.3;
   #define ROUGH(p) (vnoise3(p) * 0.65 + vnoise3((p) * 2.7) * 0.35)
-  float b0 = ROUGH(q0);
-  vec3 gn = normalize(n + vec3(b0 - ROUGH(q0 + vec3(0.3, rise.x, 0.0)), 0.0, b0 - ROUGH(q0 + vec3(0.0, rise.y, 0.3))) * micro * 500.0);
+  vec3 gn = n;
+  if (micro > 1e-4) {
+    float b0 = ROUGH(q0);
+    gn = normalize(n + vec3(b0 - ROUGH(q0 + vec3(0.3, rise.x, 0.0)), 0.0, b0 - ROUGH(q0 + vec3(0.0, rise.y, 0.3))) * micro * 500.0);
+  }
   float tinted = thick(uv + uSunDir.xz / max(uSunDir.y, 0.25) * 0.006) * (1.0 - cover);
   vec3 lit = sun * mix(vec3(1.0), 0.25 + 0.6 * hue, tinted * 0.8);
   float close = smoothstep(2.4, 0.7, away);
   vec3 dry = alb * (lit * max(dot(gn, uSunDir), 0.0) + ambient(gn) * ao + warmth(vP, gn, 0.2));
-  float rough = mix(0.75, 0.3, max(wet, glaze * 0.7));
+  float rough = mix(0.75, 0.36, max(wet, glaze * 0.7));
   float sheen = max(wet, glaze * 0.8);
   dry += sun * ggx(gn, v, uSunDir, rough) * mix(0.25, 1.0, sheen);
   if (sheen > 0.02) dry += surroundings(reflect(-v, gn)) * (0.03 + 0.6 * pow(1.0 - max(dot(gn, v), 0.0), 5.0)) * sheen * ao;
@@ -664,12 +669,12 @@ export class World {
     };
 
     add(new THREE.SphereGeometry(30, 32, 20), plainVertex, skyFragment, {}, { side: THREE.BackSide, depthWrite: false }).renderOrder = -2;
-    const fine = Math.round(560 * detail);
+    const fine = Math.round(420 * detail);
     add(new THREE.PlaneGeometry(2, 2, fine, fine).rotateX(-Math.PI / 2), groundVertex, groundFragment);
     // Around it, its mirror images, coarser.
-    const coarse = Math.round(150 * detail);
+    const coarse = Math.round(110 * detail);
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
-      if (i !== 0 || j !== 0) add(new THREE.PlaneGeometry(2, 2, coarse, coarse).rotateX(-Math.PI / 2).translate(2 * i, 0, 2 * j), groundVertex, groundFragment);
+      if (i !== 0 || j !== 0) add(new THREE.PlaneGeometry(2, 2, coarse, coarse).rotateX(-Math.PI / 2).translate(2 * i, 0, 2 * j), groundVertex, groundFragment).frustumCulled = true;
     }
     this.moss(Math.round(230000 * detail), add);
     this.plants(add);
@@ -749,7 +754,8 @@ export class World {
   private moss(count: number, add: (g: THREE.BufferGeometry, v: string, f: string, own?: Uniforms, more?: Partial<THREE.ShaderMaterialParameters>) => THREE.Mesh): void {
     const g = new THREE.InstancedBufferGeometry();
     // Three triangles a blade, folded along the middle by its normals.
-    const v = [-1.5, 0, 0, 1.5, 0, 0, 1.25, 0.5, 0, -1.5, 0, 0, 1.25, 0.5, 0, -1.25, 0.5, 0, -1.25, 0.5, 0, 1.25, 0.5, 0, 0, 1, 0];
+    const v = [-1.5, 0, 0, 1.5, 0, 0, 1.25, 0.5, 0, -1.25, 0.5, 0, 0, 1, 0];
+    g.setIndex([0, 1, 2, 0, 2, 3, 3, 2, 4]);
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(v), 3));
     const a: number[] = [];
     const b: number[] = [];
