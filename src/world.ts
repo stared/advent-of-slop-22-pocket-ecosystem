@@ -8,14 +8,42 @@ import { type Terrain, WATER } from './terrain';
 
 /** The slime as a surface: how thick it is, from the mass and the contraction wave. */
 const slimeGlsl = /* glsl */ `
-uniform sampler2D tTrail, tEnv, tOsc, tSurface, tHabitat;
+uniform sampler2D tTrail, tTraits, tEnv, tOsc, tSurface, tHabitat;
+uniform vec4 uMean, uSpread;
 float thick(vec2 uv) {
   float m = textureLod(tTrail, uv, 0.0).x;
   // Steep at the edge and round on top, as a drop held by its own skin.
   float body = pow(1.0 - exp(-1.0 * max(m - 0.16, 0.0)), 0.62);
   return body * (1.0 + 0.22 * textureLod(tOsc, uv, 0.0).x);
 }
-float relief(vec2 uv) { return textureLod(tSurface, uv, 0.0).x + 0.021 * thick(uv); }
+/** How a strain differs from the rest of the patch, 0..1 each: speed, aggression, appetite, reach. */
+vec4 build(vec2 uv) {
+  float m = textureLod(tTrail, uv, 0.0).x;
+  if (m < 0.02) return vec4(0.5);
+  return clamp(0.5 + 0.3 * (textureLod(tTraits, uv, 0.0) / m - uMean) / uSpread, 0.0, 1.0);
+}
+/** Cones on a jittered grid: height at a point. */
+float thorns(vec2 p) {
+  vec2 id = floor(p), f = p - id;
+  float h = 0.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 q = vec2(i, j), r = vec2(hash21(id + q), hash21(id + q + 31.0));
+    float d = length(q + 0.15 + 0.7 * r - f);
+    h = max(h, (0.55 + 0.45 * r.x) * pow(max(0.0, 1.0 - d * 1.25), 1.7));
+  }
+  return h;
+}
+/** The body plan: hunters grow thorns, the slow and thrifty wrinkle, the ravenous swell. */
+float bodyRelief(vec2 uv, vec4 b) {
+  vec2 p = uv * 2.0 - 1.0;
+  float T = thick(uv);
+  float h = 0.0165 * T * (0.75 + 0.7 * b.z);
+  float hunter = smoothstep(0.52, 0.85, b.y), slow = smoothstep(0.45, 0.15, b.x);
+  if (hunter > 0.0 && T > 0.05) h += 0.0125 * hunter * smoothstep(0.15, 0.7, T) * thorns(p * 62.0);
+  if (slow > 0.0 && T > 0.05) h += 0.0034 * slow * smoothstep(0.1, 0.6, T) * (abs(vnoise(p * 75.0) - 0.5) + abs(vnoise(p * 130.0) - 0.5) * 0.5 - 0.3);
+  return h;
+}
+float relief(vec2 uv, vec4 b) { return textureLod(tSurface, uv, 0.0).x + bodyRelief(uv, b); }
 `;
 
 const groundVertex = /* glsl */ `
@@ -26,7 +54,8 @@ uniform mat4 viewMatrix, projectionMatrix;
 out vec3 vP;
 void main() {
   vP = vec3(position.x, 0.0, position.z);
-  vP.y = relief(position.xz * 0.5 + 0.5);
+  vec2 uv = position.xz * 0.5 + 0.5;
+  vP.y = relief(uv, build(uv));
   gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0);
 }
 `;
@@ -40,8 +69,8 @@ out vec4 o;
 uniform float uTime, uNight;
 
 /** The bare ground at a point: colour, and how wet it is. */
-vec4 substrate(vec2 p) {
-  vec2 uv = p * 0.5 + 0.5;
+vec4 substrate(vec2 at, vec2 lay) {
+  vec2 uv = at * 0.5 + 0.5, p = at + lay;
   vec4 s = texture(tSurface, uv);
   float wet = texture(tHabitat, uv).y;
   float n1 = fbm(p * 26.0), n2 = fbm(p * 90.0 + 7.0), n3 = vnoise(p * 300.0);
@@ -78,7 +107,14 @@ void main() {
   float cover = smoothstep(0.02, 0.2, T);
 
   vec2 e = vec2(1.0 / 800.0, 0.0);
-  float hx = relief(uv + e.xy) - relief(uv - e.xy), hy = relief(uv + e.yx) - relief(uv - e.yx);
+  vec4 b = build(uv);
+  float hunter = smoothstep(0.52, 0.85, b.y) * cover, slow = smoothstep(0.45, 0.15, b.x) * cover, fast = smoothstep(0.6, 0.9, b.x) * cover, full = b.z;
+  float gx = textureLod(tSurface, uv + e.xy * 4.0, 0.0).x - textureLod(tSurface, uv - e.xy * 4.0, 0.0).x;
+  float gy = textureLod(tSurface, uv + e.yx * 4.0, 0.0).x - textureLod(tSurface, uv - e.yx * 4.0, 0.0).x;
+  // Patterns are laid along the slope, or they would smear on the steep sides of stones.
+  vec3 tilt = normalize(vec3(-gx, 16.0 * e.x, -gy));
+  vec2 lay = -tilt.xz * vP.y * smoothstep(0.35, 0.8, length(tilt.xz)) * 1.6;
+  float hx = relief(uv + e.xy, b) - relief(uv - e.xy, b), hy = relief(uv + e.yx, b) - relief(uv - e.yx, b);
   vec3 n = normalize(vec3(-hx, 4.0 * e.x, -hy));
 
   // Looking into the slime bends the view: the ground shows through where it is thin, shifted.
@@ -86,7 +122,7 @@ void main() {
   float depth = 0.021 * T;
   vec2 shift = into.xz / max(-into.y, 0.35);
   vec2 below = vP.xz + shift * depth * cover;
-  vec4 base = substrate(below);
+  vec4 base = substrate(below, lay);
   vec3 alb = base.rgb;
   float wet = base.a;
   float film = smoothstep(0.32, 0.95, en.x);
@@ -118,14 +154,21 @@ void main() {
     // Light that passes is stained by what it passes; light that scatters comes back in the colour of the strain.
     float path = T * (1.0 + 0.7 * length(shift));
     vec3 through = exp(-(1.0 - min(hue, vec3(0.97))) * 2.5 * path);
-    float milk = 0.9 * (1.0 - exp(-1.25 * path * path * path));
+    float milk = mix(0.72, 0.97, full) * (1.0 - exp(-mix(0.75, 2.1, full) * path * path * path));
     vec2 w = vec2(1.0 / 300.0, 0.0);
     vec2 slope = vec2(texture(tTrail, uv + w.xy).x - texture(tTrail, uv - w.xy).x, texture(tTrail, uv + w.yx).x - texture(tTrail, uv - w.yx).x);
     vec2 run = vec2(-slope.y, slope.x) / (length(slope) + 0.4) * os.x * 0.016;
     float close = smoothstep(2.4, 0.7, away);
-    vec2 i1 = inside(vP.xz + run + shift * depth * 0.25), i2 = inside(vP.xz * 0.83 + 5.0 + run * 0.6 + shift * depth * 0.75);
+    vec2 at = vP.xz + lay;
+    vec2 i1 = inside(at + run + shift * depth * 0.25), i2 = inside(at * 0.83 + 5.0 + run * 0.6 + shift * depth * 0.75);
     vec3 deep = pow(hue, vec3(1.45));
     vec3 body = mix(hue, deep, 0.35 + 0.4 * T);
+    // Hunters darken towards the thorns; the fast show the threads they run along.
+    float tip = hunter > 0.0 ? thorns(vP.xz * 62.0) : 0.0;
+    body = mix(body, deep * deep * 0.5 + 0.01, hunter * (0.25 + 0.6 * smoothstep(0.25, 0.7, tip)));
+    vec2 flow = normalize(vec2(-slope.y, slope.x) + 1e-5);
+    float thread = vnoise(vec2(dot(at, vec2(-flow.y, flow.x)) * 420.0, dot(at, flow) * 16.0));
+    body *= 1.0 + fast * close * (thread - 0.5) * 1.1 * smoothstep(0.02, 0.3, length(slope));
     body = mix(body, hue * 1.35 + 0.05, close * (0.55 * i1.x + 0.3 * i2.x) * T);
     float wrap = clamp((dot(n, uSunDir) + 0.6) / 1.6, 0.0, 1.0);
     // On the far side of a vein the light that went in comes out.
@@ -137,8 +180,8 @@ void main() {
     vec3 gel = floorLit * through + scatter * milk;
     gel += (hue * 0.5 + 0.3) * (i1.y + 0.5 * i2.y) * close * T * (sun * 0.22 + uSkyCol * 0.3);
     float f = 0.055 + 0.945 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-    gel = mix(gel, surroundings(reflect(-v, n)), f * mix(ao, 1.0, 0.3));
-    gel += sun * (ggx(n, v, uSunDir, 0.13) + 0.5 * ggx(n, v, uSunDir, 0.32));
+    gel = mix(gel, surroundings(reflect(-v, n)), f * mix(ao, 1.0, 0.3) * (1.0 - 0.6 * slow));
+    gel += (1.0 - 0.65 * slow) * sun * (ggx(n, v, uSunDir, 0.13) + 0.5 * ggx(n, v, uSunDir, 0.32));
     col = mix(dry, gel, cover);
   }
   col += (hue * cover + vec3(0.5, 0.3, 0.12)) * os.z * 0.4;
@@ -487,7 +530,7 @@ export class World {
     this.shared = {
       uSunDir: u(sunDir), uSunCol: u(new THREE.Color()), uSkyCol: u(new THREE.Color()), uGroundCol: u(new THREE.Color()),
       uFog: u(new THREE.Color()), uTop: u(new THREE.Color()), uNight: u(0),
-      tLight: u(sim.lightMap), tTrail: u(null), tEnv: u(null), tOsc: u(null),
+      tLight: u(sim.lightMap), tTrail: u(null), tTraits: u(null), uMean: u(new THREE.Vector4()), uSpread: u(new THREE.Vector4(1, 1, 1, 1)), tEnv: u(null), tOsc: u(null),
       tSurface: u(terrain.surfaceTexture), tHabitat: u(terrain.habitatTexture),
       uWarm: u(sim.warm), uWarmPos: u(new THREE.Vector3()), uCam: u(new THREE.Vector3()), uTime: u(0), uScale: u(1000),
     };
@@ -617,6 +660,9 @@ export class World {
   update(life: Life, time: number): void {
     const s = this.shared;
     s.tTrail!.value = this.sim.skin;
+    s.tTraits!.value = this.sim.traits;
+    s.uMean!.value.set(...life.mean);
+    s.uSpread!.value.set(...life.spread);
     s.tEnv!.value = this.sim.env;
     s.tOsc!.value = this.sim.osc;
     s.uTime!.value = time;

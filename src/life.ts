@@ -43,6 +43,9 @@ export class Life {
   agents: Agent[] = [];
   share = 0;
   generation = 0;
+  /** Mean and spread of speed, aggression, appetite and reach in the patch now. */
+  readonly mean: [number, number, number, number] = [0.5, 0.25, 0.5, 0.4];
+  readonly spread: [number, number, number, number] = [0.2, 0.2, 0.2, 0.2];
   onEvent: (kind: 'fruit' | 'burst' | 'land', tag: number, x: number) => void = () => {};
   private bank: Genome[] = [];
   private gathers: { x: number; z: number; tag: number; left: number }[] = [];
@@ -98,6 +101,12 @@ export class Life {
       generation += a.generation;
     }
     const n = Math.max(1, agents.length);
+    (['speed', 'aggression', 'appetite', 'reach'] as const).forEach((gene, k) => {
+      const mean = agents.reduce((s, a) => s + a[gene], 0) / n;
+      const spread = Math.sqrt(agents.reduce((s, a) => s + (a[gene] - mean) ** 2, 0) / n);
+      this.mean[k]! += (mean - this.mean[k]!) * 0.1;
+      this.spread[k]! += (Math.max(0.05, spread) - this.spread[k]!) * 0.1;
+    });
     this.generation = generation / n;
     for (let k = 0; k < 48; k++) bins[k]! /= n;
     // The whole history stays, at half the detail each time it fills up.

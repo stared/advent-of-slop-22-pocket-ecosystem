@@ -192,11 +192,12 @@ const depositVertex = /* glsl */ `
 precision highp float;
 precision highp sampler2D;
 in vec3 position;
-uniform sampler2D tS, tB, tC, tEnv, tHabitat;
+uniform sampler2D tS, tA, tB, tC, tEnv, tHabitat;
 uniform vec4 uWarm;
 uniform int uSide;
 out vec4 v0;
 out vec4 v1;
+out vec4 v2;
 void main() {
   ivec2 ip = ivec2(gl_VertexID % uSide, gl_VertexID / uSide);
   vec4 s = texelFetch(tS, ip, 0), b = texelFetch(tB, ip, 0);
@@ -210,6 +211,8 @@ void main() {
   float warm = uWarm.w * exp(-dot(s.xy - uWarm.xy, s.xy - uWarm.xy) / (uWarm.z * uWarm.z));
   float eat = 0.017 * mix(0.35, 1.0, b.z) * food / (food + 0.22) * (1.0 + 2.5 * warm);
   v1 = vec4(s.w > 0.0 ? eat : 0.0, m * s.w, died, 0.0);
+  vec4 a = texelFetch(tA, ip, 0);
+  v2 = m * vec4(a.w, b.y, b.z, a.z);
 }
 `;
 
@@ -217,9 +220,11 @@ const depositFragment = /* glsl */ `
 precision highp float;
 layout(location = 0) out vec4 o0;
 layout(location = 1) out vec4 o1;
+layout(location = 2) out vec4 o2;
 in vec4 v0;
 in vec4 v1;
-void main() { o0 = v0; o1 = v1; }
+in vec4 v2;
+void main() { o0 = v0; o1 = v1; o2 = v2; }
 `;
 
 const fieldShader = /* glsl */ `
@@ -227,7 +232,8 @@ ${common}
 layout(location = 0) out vec4 oTrail;  // mass, mass * tag direction, mass * aggression
 layout(location = 1) out vec4 oEnv;    // bacteria, old slime, mass * energy, detritus
 layout(location = 2) out vec4 oOsc;    // contraction wave as a complex number, warmth left behind
-uniform sampler2D tTrail, tEnv, tOsc, tD0, tD1, tHabitat;
+layout(location = 3) out vec4 oTrait;  // mass * (speed, aggression, appetite, reach)
+uniform sampler2D tTrail, tEnv, tOsc, tTrait, tD0, tD1, tD2, tHabitat;
 uniform float uSeedF;
 uniform vec4 uWarm;
 uniform vec4 uPulse;
@@ -235,7 +241,7 @@ uniform vec4 uDrop[${DROP}];
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   ivec2 top = textureSize(tTrail, 0) - 1;
-  vec4 tr = vec4(0.0), en = vec4(0.0);
+  vec4 tr = vec4(0.0), en = vec4(0.0), ge = vec4(0.0);
   vec2 z = vec2(0.0), z0 = texelFetch(tOsc, p, 0).xy;
   float zw = 0.0;
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
@@ -243,6 +249,7 @@ void main() {
     float w = (i == 0 ? 2.0 : 1.0) * (j == 0 ? 2.0 : 1.0) / 16.0;
     vec4 t = texelFetch(tTrail, q, 0);
     tr += w * t;
+    ge += w * texelFetch(tTrait, q, 0);
     en += w * texelFetch(tEnv, q, 0);
     z += w * t.x * texelFetch(tOsc, q, 0).xy;
     zw += w * t.x;
@@ -256,6 +263,7 @@ void main() {
 
   // Mass, tag and energy spread and fade alike, so that their ratios stay honest averages.
   oTrail = mix(old, tr, 0.42) * 0.925 + d0;
+  oTrait = mix(texelFetch(tTrait, p, 0), ge, 0.42) * 0.925 + texelFetch(tD2, p, 0);
   float food = mix(e.x, en.x, 0.03);
   food += 0.012 * food * (1.0 - food / max(cap, 0.02)) + 0.00003 * cap + 0.012 * e.w - 0.2 * d1.x;
   float litter = mix(e.w, en.w, 0.1) * 0.988 + 0.16 * d1.z;
@@ -306,12 +314,13 @@ void main() {
 const skinShader = /* glsl */ `
 ${common}
 in vec2 vUv;
-out vec4 o;
-uniform sampler2D tFrom, tEnv, tLast;
+layout(location = 0) out vec4 o;
+layout(location = 1) out vec4 oTrait;
+uniform sampler2D tFrom, tTrait, tEnv, tLast, tLastTrait;
 uniform vec2 uDir;
 uniform float uKeep;
 void main() {
-  vec4 s = vec4(0.0);
+  vec4 s = vec4(0.0), g = vec4(0.0);
   float total = 0.0;
   for (int i = -5; i <= 5; i++) {
     float w = exp(-float(i * i) / 8.0);
@@ -319,9 +328,11 @@ void main() {
     vec4 t = texture(tFrom, q);
     if (uDir.y == 0.0) t.w = texture(tEnv, q).z;
     s += w * t;
+    g += w * texture(tTrait, q);
     total += w;
   }
   o = mix(s / total, texture(tLast, vUv), uKeep);
+  oTrait = mix(g / total, texture(tLastTrait, vUv), uKeep);
 }
 `;
 
@@ -338,10 +349,11 @@ ${common}
 layout(location = 0) out vec4 oTrail;
 layout(location = 1) out vec4 oEnv;
 layout(location = 2) out vec4 oOsc;
+layout(location = 3) out vec4 oTrait;
 in vec2 vUv;
 uniform sampler2D tHabitat;
 void main() {
-  oTrail = vec4(0.0);
+  oTrail = oTrait = vec4(0.0);
   oEnv = vec4(texture(tHabitat, vUv).x * 0.85, 0.0, 0.0, 0.0);
   oOsc = vec4(vnoise(vUv * 14.0) - 0.5, vnoise(vUv * 14.0 + 50.0) - 0.5, 0.0, 1.0);
 }
@@ -397,12 +409,12 @@ export class Sim {
     const target = (size: number, count: number, type: THREE.TextureDataType, filter: THREE.MagnificationTextureFilter) =>
       new THREE.WebGLRenderTarget(size, size, { count, type, minFilter: filter, magFilter: filter, wrapS: THREE.MirroredRepeatWrapping, wrapT: THREE.MirroredRepeatWrapping, depthBuffer: false });
     const agents = () => target(side, 4, full ? THREE.FloatType : THREE.HalfFloatType, THREE.NearestFilter);
-    const fields = () => target(grid, 3, THREE.HalfFloatType, THREE.LinearFilter);
+    const fields = () => target(grid, 4, THREE.HalfFloatType, THREE.LinearFilter);
     this.agents = [agents(), agents()];
     this.fields = [fields(), fields()];
-    this.deposit = target(grid, 2, THREE.HalfFloatType, THREE.NearestFilter);
-    this.half1 = target(grid, 1, THREE.HalfFloatType, THREE.LinearFilter);
-    this.skins = [target(grid, 1, THREE.HalfFloatType, THREE.LinearFilter), target(grid, 1, THREE.HalfFloatType, THREE.LinearFilter)];
+    this.deposit = target(grid, 3, THREE.HalfFloatType, THREE.NearestFilter);
+    this.half1 = target(grid, 2, THREE.HalfFloatType, THREE.LinearFilter);
+    this.skins = [target(grid, 2, THREE.HalfFloatType, THREE.LinearFilter), target(grid, 2, THREE.HalfFloatType, THREE.LinearFilter)];
     this.lightTarget = target(256, 1, THREE.HalfFloatType, THREE.LinearFilter);
     this.occTarget = target(256, 1, THREE.HalfFloatType, THREE.LinearFilter);
 
@@ -421,13 +433,13 @@ export class Sim {
       uGraze: { value: this.graze }, uBlight: { value: this.blight },
     });
     this.depositMaterial = make(depositFragment, {
-      tS: { ...none }, tB: { ...none }, tC: { ...none }, tEnv: { ...none }, tHabitat, uWarm: { value: this.warm }, uSide: { value: side },
+      tS: { ...none }, tA: { ...none }, tB: { ...none }, tC: { ...none }, tEnv: { ...none }, tHabitat, uWarm: { value: this.warm }, uSide: { value: side },
     }, depositVertex, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor, transparent: true });
     this.fieldMaterial = make(fieldShader, {
-      tTrail: { ...none }, tEnv: { ...none }, tOsc: { ...none }, tD0: { value: this.deposit.textures[0] }, tD1: { value: this.deposit.textures[1] },
+      tTrail: { ...none }, tEnv: { ...none }, tOsc: { ...none }, tTrait: { ...none }, tD0: { value: this.deposit.textures[0] }, tD1: { value: this.deposit.textures[1] }, tD2: { value: this.deposit.textures[2] },
       tHabitat, uSeedF: { value: Math.random() * 100 }, uWarm: { value: this.warm }, uPulse: { value: this.pulse }, uDrop: { value: this.drop },
     });
-    this.skinMaterial = make(skinShader, { tFrom: { ...none }, tEnv: { ...none }, tLast: { ...none }, uDir: { value: new THREE.Vector2() }, uKeep: { value: 0 } });
+    this.skinMaterial = make(skinShader, { tFrom: { ...none }, tTrait: { ...none }, tLastTrait: { ...none }, tEnv: { ...none }, tLast: { ...none }, uDir: { value: new THREE.Vector2() }, uKeep: { value: 0 } });
     this.lightMaterial = make(lightShader, { tSurface, tOcc: { value: this.occTarget.texture }, uSunDir: { value: sunDir } });
 
     const slots = new THREE.BufferGeometry();
@@ -453,7 +465,9 @@ export class Sim {
   }
 
   /** mass, mass * tag direction, mass * energy */
-  get skin(): THREE.Texture { return this.skins[0].texture; }
+  get skin(): THREE.Texture { return this.skins[0].textures[0]!; }
+  /** mass * (speed, aggression, appetite, reach) */
+  get traits(): THREE.Texture { return this.skins[0].textures[1]!; }
   get env(): THREE.Texture { return this.fields[0].textures[1]!; }
   get osc(): THREE.Texture { return this.fields[0].textures[2]!; }
   get lightMap(): THREE.Texture { return this.lightTarget.texture; }
@@ -473,12 +487,15 @@ export class Sim {
   drawSkin(keep: number): void {
     const u = this.skinMaterial.uniforms;
     u.tEnv!.value = this.env;
-    u.tLast!.value = this.skins[0].texture;
+    u.tLast!.value = this.skins[0].textures[0];
+    u.tLastTrait!.value = this.skins[0].textures[1];
     u.tFrom!.value = this.fields[0].textures[0];
+    u.tTrait!.value = this.fields[0].textures[3];
     u.uDir!.value.set(1 / this.grid, 0);
     u.uKeep!.value = 0;
     this.pass(this.skinMaterial, this.half1);
-    u.tFrom!.value = this.half1.texture;
+    u.tFrom!.value = this.half1.textures[0];
+    u.tTrait!.value = this.half1.textures[1];
     u.uDir!.value.set(0, 1 / this.grid);
     u.uKeep!.value = keep;
     this.pass(this.skinMaterial, this.skins[1]);
@@ -517,13 +534,13 @@ export class Sim {
     this.pass(this.agentMaterial, b);
 
     const d = this.depositMaterial.uniforms;
-    d.tS!.value = b.textures[0]; d.tB!.value = b.textures[2]; d.tC!.value = b.textures[3]; d.tEnv!.value = f.textures[1];
+    d.tS!.value = b.textures[0]; d.tA!.value = b.textures[1]; d.tB!.value = b.textures[2]; d.tC!.value = b.textures[3]; d.tEnv!.value = f.textures[1];
     this.renderer.setRenderTarget(this.deposit);
     this.renderer.clear();
     this.renderer.render(this.points, this.camera);
 
     const w = this.fieldMaterial.uniforms;
-    w.tTrail!.value = f.textures[0]; w.tEnv!.value = f.textures[1]; w.tOsc!.value = f.textures[2];
+    w.tTrail!.value = f.textures[0]; w.tEnv!.value = f.textures[1]; w.tOsc!.value = f.textures[2]; w.tTrait!.value = f.textures[3];
     this.pass(this.fieldMaterial, g);
     this.agents = [b, a];
     this.fields = [g, f];
