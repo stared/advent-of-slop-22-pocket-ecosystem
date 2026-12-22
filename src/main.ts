@@ -7,7 +7,7 @@ import { Sound } from './sound';
 import { Terrain } from './terrain';
 import { GENERA, genus } from './strains';
 import { Panel } from './ui';
-import { World } from './world';
+import { FERNS, World } from './world';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#jar')!;
 const params = new URLSearchParams(location.search);
@@ -273,6 +273,14 @@ const start = (): void => {
   // Left alone, the camera wanders: close to what is fruiting, then back to see the whole patch.
   let nextVisit = 24;
   let wandering = 0;
+  /** Whether a fern would stand between the camera and a place, seen from where the camera turns now. */
+  const screened = (x: number, z: number): boolean => FERNS.some(([fx, fz]) => {
+    // The camera is turning, so look a little ahead of it.
+    const turn = goal.turn + 0.2;
+    const along = (fx - x) * Math.sin(turn) + (fz - z) * Math.cos(turn);
+    const aside = Math.abs((fx - x) * Math.cos(turn) - (fz - z) * Math.sin(turn));
+    return along > 0.08 && along < 1.3 && aside < 0.38;
+  });
   const wander = (dt: number): void => {
     document.body.classList.toggle('watching', clock - Math.max(lastTouch, lastMove) > 12 && opening === 0 && clock > 40);
     const alone = !calm && !turning && clock - lastTouch > 4 && (over === null || opening > 0);
@@ -282,7 +290,7 @@ const start = (): void => {
     goal.turn += dt * 0.025;
     if (clock < nextVisit) return;
     nextVisit = clock + 17;
-    const sights = life.fruitings.filter((f) => f.age > 200 && f.age < BURST && Math.max(Math.abs(f.x), Math.abs(f.z)) < 0.65);
+    const sights = life.fruitings.filter((f) => f.age > 200 && f.age < BURST && Math.max(Math.abs(f.x), Math.abs(f.z)) < 0.65 && !screened(f.x, f.z));
     const sight = goal.far > 1.7 ? sights[Math.floor(Math.random() * sights.length)] : undefined;
     if (sight === undefined) Object.assign(goal, { x: -0.08, z: 0.02, far: 1.95, tilt: 0.52 });
     else Object.assign(goal, { x: sight.x, z: sight.z, far: 0.8 + Math.random() * 0.4, tilt: 0.42 + Math.random() * 0.25 });

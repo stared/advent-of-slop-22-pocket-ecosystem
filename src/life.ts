@@ -46,9 +46,10 @@ const mate = (a: Genome, b: Genome): Genome => {
 };
 
 export type Snapshot = { generation: number; genera: number[]; genes: number[] };
+// Patience is left out: it only ever falls, as sharing food takes away the reward for waiting.
 const DRIFT: [keyof Genome, string, string][] = [
   ['speed', 'quicker', 'slower'], ['aggression', 'fiercer', 'more peaceful'], ['appetite', 'hungrier', 'more sparing'],
-  ['reach', 'more far-sighted', 'closer-knit'], ['patience', 'later to divide', 'earlier to divide'], ['turn', 'more winding', 'straighter'],
+  ['reach', 'more far-sighted', 'closer-knit'], ['turn', 'more winding', 'straighter'],
 ];
 
 export class Life {

@@ -583,7 +583,7 @@ const KINDS: Kind[] = [
   { head: oval(0.45, 1, 0.22, 1.15), neck: 0.45, size: 0.048, gloss: 1.3, fuzz: 0, irid: 0, stalk: [0.16, 0.08, 0.03] },
 ];
 const PER_KIND = 260;
-const FERNS = [[-0.68, -0.36, 0.34, 9], [0.58, -0.6, 0.26, 7], [0.88, 0.22, 0.16, 6], [-0.92, 0.62, 0.2, 7]] as const;
+export const FERNS = [[-0.68, -0.36, 0.34, 9], [0.58, -0.6, 0.26, 7], [0.88, 0.22, 0.16, 6], [-0.92, 0.62, 0.2, 7]] as const;
 const MUSHROOMS = [[-0.25, -0.47, 0.05], [-0.2, -0.5, 0.036], [-0.29, -0.44, 0.03], [0.3, -0.42, 0.04], [0.34, -0.45, 0.026], [-0.8, 0.12, 0.034], [0.14, 0.17, 0.022], [0.165, 0.185, 0.015], [-0.05, 0.62, 0.028]] as const;
 
 const tag = (geometry: THREE.BufferGeometry, name: string, value: number): THREE.BufferGeometry => {
