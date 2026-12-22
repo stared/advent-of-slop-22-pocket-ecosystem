@@ -221,6 +221,28 @@ void main() {
     col = mix(dry, gel, cover);
   }
   col += hue * cover * os.z * 0.7;
+  // Where strangers meet both sides die back, and the front froths: bubbles swell, crowd and burst.
+  float clash = smoothstep(0.03, 0.2, T) * smoothstep(0.93, 0.6, length(tr.yz) / max(tr.x, 1e-4)) * smoothstep(1.9, 0.9, away);
+  if (clash > 0.01) {
+    for (int layer = 0; layer < 2; layer++) {
+      vec2 cp = (vP.xz + lay) * (layer == 0 ? 95.0 : 190.0) + float(layer) * 7.3, ci = floor(cp);
+      for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+        vec2 c = ci + vec2(i, j);
+        float own = hash21(c + 5.0), beat = uTime * (0.25 + 0.35 * own) + own * 9.0, age = fract(beat);
+        // Each burst, the next bubble comes up somewhere else.
+        vec2 seat = 0.2 + 0.6 * vec2(hash21(c + floor(beat)), hash21(c + 41.0 + floor(beat)));
+        float size = (0.16 + 0.42 * own) * sqrt(age) * clash * smoothstep(1.0, 0.96, age);
+        vec2 d = (cp - c - seat) / max(size, 1e-3);
+        float r = dot(d, d);
+        if (r > 1.0 || size < 0.05) continue;
+        vec3 bn = normalize(vec3(d.x, sqrt(1.0 - r) + 0.15, d.y));
+        float skin = pow(r, 2.5);
+        vec3 foam = mix(col * 1.15, (hue * 0.35 + vec3(0.62, 0.56, 0.42)) * (sun * 0.75 + ambient(bn) * ao), 0.18 + 0.6 * skin);
+        foam += sun * ggx(bn, v, uSunDir, 0.16) * 1.4 + surroundings(reflect(-v, bn)) * (0.05 + 0.4 * skin);
+        col = mix(col, foam, smoothstep(1.0, 0.85, r));
+      }
+    }
+  }
   o = vec4(col, 1.0);
 }
 `;

@@ -1,5 +1,5 @@
 import { BURST, type Life, RIPE } from './life';
-import { GENERA, type Genome, TAU, describe, strainRgb } from './strains';
+import { GENERA, type Genome, TAU, describe, genus, strainRgb } from './strains';
 
 const css = (tag: number, k = 1): string => `rgb(${strainRgb(tag).map((v) => Math.round(v * 255 * k)).join(' ')})`;
 const find = <T extends Element>(selector: string): T => {
@@ -9,7 +9,7 @@ const find = <T extends Element>(selector: string): T => {
 };
 
 /** The strain that lives around a point, as an average of the sampled agents, or null where it is bare. */
-export const strainAt = (life: Life, x: number, z: number): (Genome & { generation: number; energy: number }) | null => {
+export const strainAt = (life: Life, x: number, z: number): (Genome & { generation: number; energy: number; foe: Genome | undefined }) | null => {
   const close = life.agents
     .map((a) => ({ a, d: Math.hypot(a.x - x, a.z - z) }))
     .filter(({ d }) => d < 0.075)
@@ -19,8 +19,9 @@ export const strainAt = (life: Life, x: number, z: number): (Genome & { generati
   const lead = close[0]!.a;
   const kin = close.map(({ a }) => a).filter((a) => Math.cos(a.tag - lead.tag) > 0.8);
   const mean = (k: Exclude<keyof typeof lead, 'x' | 'z'>): number => kin.reduce((s, a) => s + a[k], 0) / kin.length;
+  const foe = close.find(({ a, d }) => d < 0.05 && Math.cos(a.tag - lead.tag) < 0.3 && genus(a.tag) !== genus(lead.tag))?.a;
   return {
-    sensorAngle: mean('sensorAngle'), turn: mean('turn'), reach: mean('reach'), speed: mean('speed'), tag: lead.tag,
+    foe, sensorAngle: mean('sensorAngle'), turn: mean('turn'), reach: mean('reach'), speed: mean('speed'), tag: lead.tag,
     aggression: mean('aggression'), appetite: mean('appetite'), patience: mean('patience'), generation: mean('generation'), energy: mean('energy'),
   };
 };
@@ -33,7 +34,13 @@ const average = (agents: Genome[]): Genome => {
 
 const KEY = 'pocket-ecosystem-finds';
 const recall = (): number[] => {
-  const kept: unknown = JSON.parse(localStorage.getItem(KEY) ?? '[]');
+  let kept: unknown;
+  try {
+    kept = JSON.parse(localStorage.getItem(KEY) ?? '[]');
+  } catch {
+    // Storage is blocked, or holds something else: start with no finds.
+    return [];
+  }
   return Array.isArray(kept) ? kept.filter((k): k is number => Number.isInteger(k) && k >= 0 && k < 8) : [];
 };
 /** Silhouettes of the eight fruiting bodies, in the order of the genera. */
@@ -90,7 +97,7 @@ export class Panel {
     this.say(
       touch ? 'Warm it with your finger' : 'Warm it with your pointer',
       null,
-touch
+      touch
         ? 'Slime comes to it. Tap to sow spores, hold to let the generations race, swipe to look around, pinch to come closer.'
         : 'Slime comes to it. Click to sow spores, hold to let the generations race, drag to look around, scroll to come closer.',
     );
@@ -106,7 +113,11 @@ touch
     if (f === undefined) return this.strain(life, strainAt(life, x, z));
     if (f.age > RIPE * 0.85 && f.age < BURST && !this.found.has(f.genus)) {
       this.found.add(f.genus);
-      localStorage.setItem(KEY, JSON.stringify([...this.found]));
+      try {
+        localStorage.setItem(KEY, JSON.stringify([...this.found]));
+      } catch {
+        // Storage is blocked: the finds last for this visit.
+      }
       this.drawFinds(f.genus);
       this.onFind(f.genus);
       this.news(this.found.size === 8 ? 'All eight in fruit, found. The moss is yours.' : `${GENERA[f.genus]} in fruit: ${this.found.size} of 8 found.`, f.genome.tag);
@@ -121,7 +132,10 @@ touch
   private strain(life: Life, at: ReturnType<typeof strainAt>): void {
     if (at === null) return;
     const { name, traits } = describe(at, average(life.agents));
-    const state = at.energy < 0.3 ? ' Starving, and drying into a crust.' : '';
+    const state =
+      at.energy < 0.3 ? ' Starving, and drying into a crust.'
+      : at.foe === undefined ? ''
+      : ` At war with ${GENERA[genus(at.foe.tag)]}, ${at.foe.aggression > at.aggression ? 'which is fiercer' : 'and the fiercer side'}.`;
     this.say(name, at.tag, `Generation ${Math.round(at.generation)}: ${traits}.${state}`);
   }
 
