@@ -115,7 +115,6 @@ export class Life {
     this.sim.sow({ x, z, r: 0.014, chance: Math.min(0.05, wanted / empty / 10), genome }, 10);
   }
 
-  /** Reads the population every so often: strains, history, and where to fruit. */
   /** The patch now, to compare with later. */
   snapshot(): Snapshot {
     const n = Math.max(1, this.agents.length);
@@ -145,6 +144,7 @@ export class Life {
     return { text: `${passed} generations passed.${body} ${GENERA[who]} ${verb} from ${percent(was.genera[who]!)} to ${percent(now.genera[who]!)}.`, tag: (who / 8) * TAU };
   }
 
+  /** Reads the population every so often: strains, history, and where to fruit. */
   observe(agents: Agent[], share: number): void {
     this.agents = agents;
     this.share = share;
@@ -333,8 +333,10 @@ export class Life {
       const lift = 0.42 * Math.sin(Math.PI * Math.min(1, t) ** 0.7) * (0.5 + 0.5 * Math.abs(Math.sin(s.seed)));
       s.y += (ground + 0.004 + (s.sown ? 0 : lift) - s.y) * Math.min(1, 0.03 * dt);
       if (t < 1) continue;
+      // Sown by hand, they come with crumbs, as growers sow Physarum on oat flakes.
+      if (s.sown) this.sim.drop[1 + Math.floor(Math.random() * (DROP - 1))]!.set(s.x, s.z, 0.045, 0.5);
       if (s.fertile) {
-        this.germinate(s.genome, s.x, s.z, s.sown ? 420 : 160);
+        this.germinate(s.genome, s.x, s.z, s.sown ? 600 : 160);
         this.onEvent('land', s.genome.tag, s.x);
       }
       this.spores.splice(k, 1);
