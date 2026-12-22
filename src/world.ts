@@ -809,14 +809,14 @@ export class World {
           vec3 p = foot + lean * (position.y + 0.5) * 1.9;
           vec3 side = normalize(cross(lean, uCam - p));
           vQ = vec2(position.x * 2.0, position.y + 0.5);
-          vA = (0.55 + 0.45 * sin(uTime * 0.13 + iA.w * 3.0)) * smoothstep(0.5, 1.4, distance(uCam, p));
+          vA = (0.55 + 0.45 * sin(uTime * 0.13 + iA.w * 3.0)) * smoothstep(1.2, 2.4, distance(uCam, p));
           gl_Position = projectionMatrix * viewMatrix * vec4(p + side * position.x * iA.z * (1.0 + 0.6 * vQ.y), 1.0);
         }`, `${common}
         in vec2 vQ; in float vA; out vec4 o; uniform vec3 uSunCol; uniform float uNight, uRain, uTime;
         void main() {
           float a = vA * exp(-vQ.x * vQ.x * 3.5) * smoothstep(1.0, 0.75, abs(vQ.x)) * smoothstep(0.0, 0.25, vQ.y) * smoothstep(1.0, 0.45, vQ.y);
           a *= 0.7 + 0.3 * vnoise(vec2(vQ.x * 3.0, vQ.y * 2.0 - uTime * 0.03));
-          o = vec4(uSunCol * a * 0.05 * (1.0 - 0.8 * uNight) * (1.0 - uRain), 0.0);
+          o = vec4(uSunCol * a * 0.035 * (1.0 - 0.8 * uNight) * (1.0 - uRain), 0.0);
         }`, {}, { transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor });
       this.shafts.renderOrder = 6;
     }

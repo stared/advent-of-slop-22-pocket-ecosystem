@@ -23,10 +23,20 @@ const between = (a: number, b: number): number => a + Math.random() * (b - a);
 const near = (a: number, b: number): number => Math.cos(a - b);
 const genes = ['sensorAngle', 'turn', 'reach', 'speed', 'aggression', 'appetite', 'patience'] as const;
 
-export const randomGenome = (tag: number): Genome => ({
-  sensorAngle: between(0.1, 0.6), turn: between(0.2, 0.8), reach: between(0.15, 0.75), speed: between(0.25, 0.75),
-  tag: ((tag % TAU) + TAU) % TAU, aggression: between(0, 0.5), appetite: between(0.3, 0.8), patience: between(0.2, 0.8),
+/** The build of a genus, which its strains vary around. Keep in step with `unlike` in sim.ts. */
+const build = (h: number): Pick<Genome, 'speed' | 'appetite' | 'reach' | 'aggression' | 'patience'> => ({
+  speed: 0.5 + 0.35 * Math.cos(h * 3), appetite: 0.65 + 0.15 * Math.sin(h * 2), reach: 0.5 + 0.35 * Math.sin(h * 3 + 1),
+  aggression: 0.3 + 0.25 * Math.cos(h - 2.4), patience: 0.4 + 0.25 * Math.cos(h + 1),
 });
+
+export const randomGenome = (tag: number): Genome => {
+  const own = build(tag);
+  const vary = (v: number): number => Math.min(1, Math.max(0, v + between(-0.12, 0.12)));
+  return {
+    sensorAngle: between(0.1, 0.6), turn: between(0.2, 0.8), reach: vary(own.reach), speed: vary(own.speed),
+    tag: ((tag % TAU) + TAU) % TAU, aggression: vary(own.aggression), appetite: vary(own.appetite), patience: vary(own.patience),
+  };
+};
 
 /** Spores hatch into amoebae, which mate in pairs: each gene comes from one parent or the other. */
 const mate = (a: Genome, b: Genome): Genome => {
@@ -102,6 +112,8 @@ export class Life {
   observe(agents: Agent[], share: number): void {
     this.agents = agents;
     this.share = share;
+    const crowd = Math.min(1, Math.max(0, (share - 0.45) / 0.3));
+    this.sim.lean = 1 - 0.85 * crowd * crowd * (3 - 2 * crowd);
     const bins = new Float32Array(48);
     let generation = 0;
     for (const a of agents) {
@@ -129,8 +141,8 @@ export class Life {
     for (let k = 0; k < BINS; k++) {
       let near = 0;
       for (let d = -1; d < 4; d++) near += bins[(k * 3 + d + 48) % 48]!;
-      const target = Math.max(0, near - 0.2) * 1.6;
-      this.sim.blight[k]! += (target - this.sim.blight[k]!) * 0.04;
+      const target = Math.max(0, near - 0.12) * 6;
+      this.sim.blight[k]! += (target - this.sim.blight[k]!) * 0.012;
     }
 
     const young = this.fruitings.filter((f) => f.age < RIPE).length;

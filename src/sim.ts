@@ -57,6 +57,14 @@ float warmAt(vec2 p) {
 }
 float kin(vec4 t, vec2 dir) { return t.x > 1e-4 ? clamp(dot(t.yz, dir) / t.x, -1.0, 1.0) : 1.0; }
 
+/** What it costs to be built unlike one's genus. Keep in step with build() in life.ts. */
+float unlike(vec4 a, vec4 b) {
+  float h = b.x;
+  vec4 d = vec4(a.w, b.z, a.z, b.y) - vec4(0.5 + 0.35 * cos(h * 3.0), 0.65 + 0.15 * sin(h * 2.0), 0.5 + 0.35 * sin(h * 3.0 + 1.0), 0.3 + 0.25 * cos(h - 2.4));
+  float wait = b.w - 0.4 - 0.25 * cos(h + 1.0);
+  return 0.0032 * (dot(d * d, vec4(1.0, 1.0, 1.0, 0.7)) + 0.7 * wait * wait);
+}
+
 /** How much an agent likes a place: kin and food attract, strangers, old slime, light and water repel. */
 float taste(vec2 p, vec2 dir, float aggression, float energy) {
   vec2 uv = p * 0.5 + 0.5;
@@ -167,10 +175,10 @@ void main() {
   float theirs = t.x > 1e-4 ? t.w / t.x : 0.0;
   float eat = 0.017 * mix(0.35, 1.0, b.z) * mix(0.72, 1.15, a.w) * e.x / (e.x + 0.22);
   int bin = int(b.x / TAU * ${BINS}.0) % ${BINS};
-  float cost = 0.0009 + 0.0018 * a.w * a.w + 0.0015 * b.y * b.y + 0.0002 * a.z + 0.0012 * (1.0 - b.w) * (1.0 - b.w) + 0.0042 * b.z * b.z
+  float cost = 0.0001 + 0.0018 * a.w * a.w + 0.0015 * b.y * b.y + 0.0002 * a.z + 0.0012 * (1.0 - b.w) * (1.0 - b.w) + 0.0042 * b.z * b.z
     // A small fragment has much surface for its volume, and dries out.
     + 0.003 * exp(-2.2 * t.x * smoothstep(0.3, 0.9, k))
-    + 0.0035 * uBlight[bin] + 0.0006 * uDay * texture(tLight, uv).r;
+    + unlike(a, b) + 0.0035 * uBlight[bin] + 0.0006 * uDay * texture(tLight, uv).r;
   float hurt = 0.017 * stranger / (1.0 + 0.3 * stranger) * (0.3 + theirs) * (1.2 - 0.5 * b.y);
   float prey = 0.0075 * stranger / (1.0 + 0.3 * stranger) * b.y;
   energy += rate * (eat + prey - cost - hurt);
@@ -234,7 +242,7 @@ layout(location = 1) out vec4 oEnv;    // bacteria, old slime, mass * energy, de
 layout(location = 2) out vec4 oOsc;    // contraction wave as a complex number, warmth left behind
 layout(location = 3) out vec4 oTrait;  // mass * (speed, aggression, appetite, reach)
 uniform sampler2D tTrail, tEnv, tOsc, tTrait, tD0, tD1, tD2, tHabitat;
-uniform float uSeedF, uDamp;
+uniform float uSeedF, uDamp, uLean;
 uniform vec4 uWarm;
 uniform vec4 uPulse;
 uniform vec4 uDrop[${DROP}];
@@ -266,7 +274,7 @@ void main() {
   oTrail = mix(old, tr, 0.42) * 0.925 + d0;
   oTrait = mix(texelFetch(tTrait, p, 0), ge, 0.42) * 0.925 + texelFetch(tD2, p, 0);
   float food = mix(e.x, en.x, 0.03);
-  food += 0.012 * (1.0 + 1.2 * uDamp) * food * (1.0 - food / max(cap, 0.02)) + 0.00003 * cap + 0.012 * e.w - 0.2 * d1.x;
+  food += 0.012 * (1.0 + 0.6 * uDamp) * uLean * food * (1.0 - food / max(cap, 0.02)) + 0.00003 * cap + 0.012 * e.w - 0.2 * d1.x;
   float litter = mix(e.w, en.w, 0.1) * 0.988 + 0.16 * d1.z;
   for (int k = 0; k < ${DROP}; k++) {
     float d = distance(pos, uDrop[k].xy) / max(uDrop[k].z, 1e-4);
@@ -445,7 +453,7 @@ export class Sim {
     }, depositVertex, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor, transparent: true });
     this.fieldMaterial = make(fieldShader, {
       tTrail: { ...none }, tEnv: { ...none }, tOsc: { ...none }, tTrait: { ...none }, tD0: { value: this.deposit.textures[0] }, tD1: { value: this.deposit.textures[1] }, tD2: { value: this.deposit.textures[2] },
-      tHabitat, uSeedF: { value: Math.random() * 100 }, uDamp: { value: 0 }, uSnail: { value: this.snail }, uWarm: { value: this.warm }, uPulse: { value: this.pulse }, uDrop: { value: this.drop },
+      tHabitat, uSeedF: { value: Math.random() * 100 }, uDamp: { value: 0 }, uLean: { value: 1 }, uSnail: { value: this.snail }, uWarm: { value: this.warm }, uPulse: { value: this.pulse }, uDrop: { value: this.drop },
     });
     this.skinMaterial = make(skinShader, { tFrom: { ...none }, tTrait: { ...none }, tLastTrait: { ...none }, tEnv: { ...none }, tLast: { ...none }, uDir: { value: new THREE.Vector2() }, uKeep: { value: 0 } });
     this.lightMaterial = make(lightShader, { tSurface, tOcc: { value: this.occTarget.texture }, uSunDir: { value: sunDir }, uTime: { value: 0 } });
@@ -479,6 +487,8 @@ export class Sim {
   get env(): THREE.Texture { return this.fields[0].textures[1]!; }
   get osc(): THREE.Texture { return this.fields[0].textures[2]!; }
   get lightMap(): THREE.Texture { return this.lightTarget.texture; }
+  /** How well bacteria grow back, 0..1: a crowded patch is a poor one. */
+  set lean(v: number) { this.fieldMaterial.uniforms.uLean!.value = v; }
   /** How wet the last rain has left the ground, 0..1. Bacteria grow faster in it. */
   set damp(v: number) { this.fieldMaterial.uniforms.uDamp!.value = v; }
   set day(v: number) { this.agentMaterial.uniforms.uDay!.value = v; }
