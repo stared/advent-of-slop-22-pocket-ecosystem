@@ -60,9 +60,8 @@ float kin(vec4 t, vec2 dir) { return t.x > 1e-4 ? clamp(dot(t.yz, dir) / t.x, -1
 /** What it costs to be built unlike one's genus. Keep in step with build() in life.ts. */
 float unlike(vec4 a, vec4 b) {
   float h = b.x;
-  vec4 d = vec4(a.w, b.z, a.z, b.y) - vec4(0.5 + 0.35 * cos(h * 3.0), 0.65 + 0.15 * sin(h * 2.0), 0.5 + 0.35 * sin(h * 3.0 + 1.0), 0.3 + 0.25 * cos(h - 2.4));
-  float wait = b.w - 0.4 - 0.25 * cos(h + 1.0);
-  return 0.0032 * (dot(d * d, vec4(1.0, 1.0, 1.0, 0.7)) + 0.7 * wait * wait);
+  vec4 d = vec4(a.w, b.z, a.z, b.y) - vec4(0.5 + 0.35 * cos(h * 3.0), 0.65 + 0.15 * sin(h * 2.0), 0.5 + 0.35 * sin(h * 3.0 + 1.0), 0.27 + 0.17 * cos(h - 3.0));
+  return 0.0032 * dot(d * d, vec4(1.0, 1.0, 1.0, 0.7));
 }
 
 /** How much an agent likes a place: kin and food attract, strangers, old slime, light and water repel. */

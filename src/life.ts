@@ -24,9 +24,9 @@ const near = (a: number, b: number): number => Math.cos(a - b);
 const genes = ['sensorAngle', 'turn', 'reach', 'speed', 'aggression', 'appetite', 'patience'] as const;
 
 /** The build of a genus, which its strains vary around. Keep in step with `unlike` in sim.ts. */
-const build = (h: number): Pick<Genome, 'speed' | 'appetite' | 'reach' | 'aggression' | 'patience'> => ({
+const build = (h: number): Pick<Genome, 'speed' | 'appetite' | 'reach' | 'aggression'> => ({
   speed: 0.5 + 0.35 * Math.cos(h * 3), appetite: 0.65 + 0.15 * Math.sin(h * 2), reach: 0.5 + 0.35 * Math.sin(h * 3 + 1),
-  aggression: 0.3 + 0.25 * Math.cos(h - 2.4), patience: 0.4 + 0.25 * Math.cos(h + 1),
+  aggression: 0.27 + 0.17 * Math.cos(h - 3.0),
 });
 
 export const randomGenome = (tag: number): Genome => {
@@ -34,7 +34,7 @@ export const randomGenome = (tag: number): Genome => {
   const vary = (v: number): number => Math.min(1, Math.max(0, v + between(-0.12, 0.12)));
   return {
     sensorAngle: between(0.1, 0.6), turn: between(0.2, 0.8), reach: vary(own.reach), speed: vary(own.speed),
-    tag: ((tag % TAU) + TAU) % TAU, aggression: vary(own.aggression), appetite: vary(own.appetite), patience: vary(own.patience),
+    tag: ((tag % TAU) + TAU) % TAU, aggression: vary(own.aggression), appetite: vary(own.appetite), patience: between(0.2, 0.6),
   };
 };
 
