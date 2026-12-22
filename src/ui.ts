@@ -1,4 +1,5 @@
 import { BURST, type Life, type Place, RIPE } from './life';
+import type { Agent } from './sim';
 import { GENERA, type Genome, HABITS, NAMES, TAU, genus, oddity, strainRgb } from './strains';
 
 const css = (tag: number, k = 1): string => `rgb(${strainRgb(tag).map((v) => Math.round(v * 255 * k)).join(' ')})`;
@@ -8,18 +9,18 @@ const find = <T extends Element>(selector: string): T => {
   return element;
 };
 
-/** The strain that lives around a point, as an average of the sampled agents, or null where it is bare. */
-export const strainAt = (life: Life, x: number, z: number): (Genome & { generation: number; energy: number; foe: Genome | undefined }) | null => {
+/** The colony of a genus around a point, as an average of the sampled agents, or null where too few were sampled. */
+export const strainAt = (life: Life, x: number, z: number, kind: number): (Genome & { generation: number; energy: number; foe: Genome | undefined }) | null => {
   const close = life.agents
     .map((a) => ({ a, d: Math.hypot(a.x - x, a.z - z) }))
     .filter(({ d }) => d < 0.075)
     .sort((p, q) => p.d - q.d)
-    .slice(0, 9);
-  if (close.length < 2) return null;
-  const lead = close[0]!.a;
-  const kin = close.map(({ a }) => a).filter((a) => Math.cos(a.tag - lead.tag) > 0.8);
-  const mean = (k: Exclude<keyof typeof lead, 'x' | 'z'>): number => kin.reduce((s, a) => s + a[k], 0) / kin.length;
-  const foe = close.find(({ a, d }) => d < 0.05 && Math.cos(a.tag - lead.tag) < 0.3 && genus(a.tag) !== genus(lead.tag))?.a;
+    .slice(0, 14);
+  const kin = close.map(({ a }) => a).filter((a) => genus(a.tag) === kind);
+  const lead = kin[0];
+  if (lead === undefined) return null;
+  const mean = (k: Exclude<keyof Agent, 'x' | 'z'>): number => kin.reduce((s, a) => s + a[k], 0) / kin.length;
+  const foe = close.find(({ a, d }) => d < 0.05 && genus(a.tag) !== kind)?.a;
   return {
     foe, sensorAngle: mean('sensorAngle'), turn: mean('turn'), reach: mean('reach'), speed: mean('speed'), tag: lead.tag,
     aggression: mean('aggression'), appetite: mean('appetite'), patience: mean('patience'), generation: mean('generation'), energy: mean('energy'),
@@ -47,7 +48,7 @@ const named = (text: string): (string | HTMLElement)[] => text.split(new RegExp(
   return name;
 });
 
-type Tag = { element: HTMLElement; place: Place; until: number };
+type Tag = { element: HTMLElement; place: Place; x: number; z: number; sure: boolean; misses: number; until: number };
 /** Where a place on the ground is on the screen, or null behind the camera. */
 type Screen = (x: number, z: number) => [number, number] | null;
 
@@ -110,18 +111,42 @@ export class Panel {
       element.append(name);
       element.style.color = css((place.genus / 8) * TAU);
       this.tagLayer.append(element);
-      this.tags.push({ element, place, until });
+      this.tags.push({ element, place: place.fixed ? place : { ...place }, x: place.x, z: place.z, sure: place.fixed === true, misses: 0, until });
     }
+  }
+
+  private turn = 0;
+  /** Checks one name at a time against what is drawn under it, and sends it after its slime, or away. */
+  async check(life: Life, look: (x: number, z: number) => Promise<number | null>): Promise<void> {
+    const loose = this.tags.filter((t) => t.place.fixed !== true && performance.now() < t.until);
+    const t = loose[this.turn++ % Math.max(1, loose.length)];
+    if (t === undefined) return;
+    const { place } = t;
+    const kind = await look(place.x, place.z);
+    if (kind === null) return;
+    if (kind === place.genus) {
+      if (!t.sure) [t.x, t.z] = [place.x, place.z];
+      t.sure = true;
+      t.misses = 0;
+      return;
+    }
+    const at = life.nearest(place.genus, place.x + (Math.random() - 0.5) * 0.02 * t.misses, place.z + (Math.random() - 0.5) * 0.02 * t.misses);
+    if (at === null || ++t.misses > 6) t.until = 0;
+    else [place.x, place.z] = [at.x, at.z];
   }
 
   /** Keeps the names above their places while the view turns. */
   follow(screen: Screen): void {
     const now = performance.now();
-    const spots = this.tags.map((t) => screen(t.place.x, t.place.z));
+    for (const t of this.tags) {
+      t.x += (t.place.x - t.x) * 0.07;
+      t.z += (t.place.z - t.z) * 0.07;
+    }
+    const spots = this.tags.map((t) => screen(t.x, t.z));
     this.tags.forEach((t, i) => {
       const at = spots[i]!;
       const seen = at !== null && at[0] > 20 && at[0] < innerWidth - 20 && at[1] > 90 && at[1] < innerHeight - 20;
-      t.element.classList.toggle('on', seen && now < t.until);
+      t.element.classList.toggle('on', seen && t.sure && now < t.until);
       if (at !== null) {
         // Of two names close together, the one on the left reaches out to the left.
         const other = spots.find((o, k) => k !== i && o !== null && this.tags[k]!.until === t.until && Math.abs(o[0] - at[0]) < 170 && Math.abs(o[1] - at[1]) < 60);
@@ -145,19 +170,18 @@ export class Panel {
     );
   }
 
-  /** What is under the pointer: a fruiting body, else the slime. */
-  point(life: Life, x: number, z: number): void {
+  /** What is under the pointer: a fruiting body, else the slime that is drawn there. */
+  point(life: Life, x: number, z: number, kind: number): void {
     const f = life.fruitings.find((b) => Math.hypot(b.x - x, b.z - z) < 0.06 && b.age > 150);
-    if (f === undefined) return this.strain(life, strainAt(life, x, z));
+    if (f === undefined) return kind < 0 ? this.intro() : this.strain(life, kind, strainAt(life, x, z, kind));
     this.say(NAMES[f.genus]!, f.genus,
       f.age < RIPE ? 'Starving, it has gathered here and is climbing up to fruit.'
       : f.age < BURST ? 'In fruit. Each head is packed with spores, soon to burst.'
       : 'Empty heads. The spores are on their way.');
   }
 
-  private strain(life: Life, at: ReturnType<typeof strainAt>): void {
-    if (at === null) return;
-    const k = genus(at.tag);
+  private strain(life: Life, k: number, at: ReturnType<typeof strainAt>): void {
+    if (at === null) return this.say(NAMES[k]!, k, HABITS[k]!);
     const odd = oddity(at, average(life.agents.filter((a) => genus(a.tag) === k)));
     const state =
       at.foe !== undefined ? `Fighting ${NAMES[genus(at.foe.tag)]} here. ${NAMES[at.foe.aggression > at.aggression ? genus(at.foe.tag) : k]} is the fiercer.`

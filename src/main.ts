@@ -161,7 +161,7 @@ const start = (): void => {
       const tag = life.plant(over.x, over.z);
       if (tag !== null) {
         sim.pulse.set(over.x, over.z, 0, 1);
-        panel.news(`You sowed ${NAMES[genus(tag)]} here.`, [{ x: over.x, z: over.z, genus: genus(tag) }]);
+        panel.news(`You sowed ${NAMES[genus(tag)]} here.`, [{ x: over.x, z: over.z, genus: genus(tag), fixed: true }]);
         sound.note(tag, over.x, 0.8, 1);
       }
     }
@@ -263,6 +263,8 @@ const start = (): void => {
   let clock = 0;
   /** The bubble is explained once. */
   let told = false;
+  let nextLook = 0;
+  let nextCheck = 0;
   let previous = performance.now();
   let owed = 0;
   let sinceSample = 0;
@@ -291,7 +293,6 @@ const start = (): void => {
         if (s === null) return;
         life.observe(s.agents, s.share);
         panel.draw(life);
-        if (over !== null) panel.point(life, over.x, over.z);
       });
     }
   };
@@ -454,6 +455,16 @@ const start = (): void => {
     // Spores and fruiting bodies move with every frame, also between the steps.
     hours += dt * PACE * (1 - 0.8 * haste);
     life.update(dt * pace, sim.warm.x, sim.warm.y, sim.warm.w, (x, z) => sim.flow(x, z));
+    if (clock > nextCheck) {
+      nextCheck = clock + 0.12;
+      void panel.check(life, (x, z) => sim.look(x, z));
+    }
+    // The panel names what is drawn under the pointer now.
+    if (over !== null && clock > nextLook) {
+      nextLook = clock + 0.2;
+      const { x, z } = over;
+      void sim.look(x, z).then((kind) => kind !== null && panel.point(life, x, z, kind));
+    }
     weather(dt);
     shine();
     sound.breathe(clock * 0.35, haste, world.shared.uNight!.value as number);
@@ -494,7 +505,7 @@ const start = (): void => {
     requestAnimationFrame(frame);
   };
   void grow();
-  if (params.has('debug')) Object.assign(window, { jar: { sound, sim, life, view, goal, world, post, renderer, terrain, screen: (x: number, z: number) => { const v = new THREE.Vector3(x, terrain.height(x, z), z).project(camera); return [((v.x + 1) / 2) * innerWidth, ((1 - v.y) / 2) * innerHeight]; }, stats: () => ({ scale, slow, limit, steps: sim.steps }) } });
+  if (params.has('debug')) Object.assign(window, { jar: { panel, sound, sim, life, view, goal, world, post, renderer, terrain, screen: (x: number, z: number) => { const v = new THREE.Vector3(x, terrain.height(x, z), z).project(camera); return [((v.x + 1) / 2) * innerWidth, ((1 - v.y) / 2) * innerHeight]; }, stats: () => ({ scale, slow, limit, steps: sim.steps }) } });
 };
 
 try {

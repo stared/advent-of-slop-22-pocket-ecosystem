@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RUSH, STILL, common, flow, quadVertex } from './glsl';
-import type { Genome } from './strains';
+import { type Genome, genus } from './strains';
 import type { Terrain } from './terrain';
 
 export const GATHER = 12;
@@ -635,6 +635,22 @@ export class Sim {
     this.agents = [b, a];
     this.fields = [g, f];
     for (const drop of this.drop) drop.w = 0;
+  }
+
+  private readonly spot = new Uint16Array(4);
+  private looking = false;
+  /** What is drawn at a place: the genus of the slime there, or -1 on bare ground. Null while the last answer is on its way. */
+  async look(x: number, z: number): Promise<number | null> {
+    if (this.looking) return null;
+    this.looking = true;
+    try {
+      const at = (v: number): number => Math.min(this.grid - 1, Math.max(0, Math.floor((v * 0.5 + 0.5) * this.grid)));
+      await this.renderer.readRenderTargetPixelsAsync(this.skins[0], at(x), at(z), 1, 1, this.spot, undefined, 0);
+      const [mass, east, north] = Array.from(this.spot, (v) => THREE.DataUtils.fromHalfFloat(v)) as [number, number, number];
+      return mass < 0.12 ? -1 : genus(Math.atan2(north, east));
+    } finally {
+      this.looking = false;
+    }
   }
 
   /** A sample of the living, or null while the last one is still on its way. */

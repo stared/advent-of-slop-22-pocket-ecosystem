@@ -51,7 +51,8 @@ const DRIFT: [keyof Genome, string, string][] = [
   ['reach', 'more far-sighted', 'closer-knit'], ['turn', 'more winding', 'straighter'],
 ];
 
-export type Place = { x: number; z: number; genus: number };
+/** Where a kind is. A fixed one stays there, others follow the slime. */
+export type Place = { x: number; z: number; genus: number; fixed?: boolean };
 
 export class Life {
   readonly fruitings: Fruiting[] = [];
@@ -88,7 +89,7 @@ export class Life {
   private nextSplit = 12;
   private nextRunner = 8;
   /** Single veins on their way to new ground. */
-  private runners: { x: number; z: number; tx: number; tz: number; heading: number; laid: number; genome: Genome; genus: number }[] = [];
+  private runners: { x: number; z: number; tx: number; tz: number; heading: number; laid: number; genome: Genome; genus: number; fixed: boolean }[] = [];
   /** How hard it rains, 0..1. */
   rain = 0;
   private stride = 1;
@@ -140,6 +141,13 @@ export class Life {
       if (n > most) [most, best] = [n, a];
     }
     return best === null ? null : { x: best.x, z: best.z, genus: k };
+  }
+
+  /** The nearest body of a genus around a place, or null when it has left. */
+  nearest(k: number, x: number, z: number): { x: number; z: number } | null {
+    const kin = this.agents.filter((a) => genus(a.tag) === k && Math.hypot(a.x - x, a.z - z) < 0.16);
+    const close = kin.map((a) => ({ a, d: Math.hypot(a.x - x, a.z - z) - 0.012 * kin.filter((b) => Math.hypot(a.x - b.x, a.z - b.z) < 0.03).length })).sort((p, q) => p.d - q.d);
+    return close[0]?.a ?? null;
   }
 
   /** The share of each genus, smoothed. */
@@ -361,7 +369,7 @@ export class Life {
       if (crowd < fewest) [fewest, free] = [crowd, [x, z]];
     }
     if (free === null) return null;
-    const runner = { genus: k, x: at.x, z: at.z, tx: free[0], tz: free[1], heading: Math.atan2(free[1] - at.z, free[0] - at.x) + between(-0.7, 0.7), laid: 0, genome: { ...parent } };
+    const runner = { fixed: true, genus: k, x: at.x, z: at.z, tx: free[0], tz: free[1], heading: Math.atan2(free[1] - at.z, free[0] - at.x) + between(-0.7, 0.7), laid: 0, genome: { ...parent } };
     this.runners.push(runner);
     if (performance.now() > this.quiet) this.tell(`${NAMES[k]} sends out a single vein to look for new ground. Follow its tip.`, [runner]);
     return at;
@@ -408,7 +416,7 @@ export class Life {
     this.fruitings.push({ genome: { ...a }, genus: kind, x, z, age: 0, burst: false, heads });
     this.gathers.push({ x, z, tag: a.tag, left: 300 });
     this.onEvent('fruit', a.tag, x);
-    if (performance.now() > this.quiet ) this.tell(`${NAMES[kind]} is starving here, so it gathers to climb and fruit.`, [{ x, z, genus: kind }]);
+    if (performance.now() > this.quiet ) this.tell(`${NAMES[kind]} is starving here, so it gathers to climb and fruit.`, [{ x, z, genus: kind, fixed: true }]);
   }
 
   private burst(f: Fruiting): void {
@@ -426,7 +434,7 @@ export class Life {
       });
     }
     this.onEvent('burst', f.genome.tag, f.x);
-    if (performance.now() > this.quiet ) this.tell(`${NAMES[f.genus]} has burst. Its spores drift off to mate and start new colonies.`, [{ x: f.x, z: f.z, genus: f.genus }]);
+    if (performance.now() > this.quiet ) this.tell(`${NAMES[f.genus]} has burst. Its spores drift off to mate and start new colonies.`, [{ x: f.x, z: f.z, genus: f.genus, fixed: true }]);
   }
 
   /** Sows spores by hand, of the genus that is rarest now. Returns its tag, or null over water. */

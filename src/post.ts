@@ -109,14 +109,16 @@ export class Post {
           if (disc > 0.0) {
             float t = -b - sqrt(disc), deep = z * length(way);
             if (t > 0.0 && t < deep) {
+              // Soft at the very edge, or it would show steps.
+              float whole = smoothstep(0.0, 0.035, disc / (uBall.w * uBall.w));
               vec3 n = normalize(oc + ray * t);
               float edge = 1.0 - max(dot(n, -ray), 0.0), rim = pow(edge, 3.0);
               vec3 seen = transpose(mat3(uEye)) * n;
-              at -= seen.xy * rim * 0.035 * uHaste;
+              at -= seen.xy * rim * 0.035 * uHaste * whole;
               // Colours of a soap film, which drains and swirls.
               float thin = 1.4 * n.y + 0.5 * sin(n.x * 5.0 + uTime * 0.9) + 0.4 * sin(n.z * 7.0 - uTime * 0.7 + n.y * 4.0) + edge * 2.0;
               vec3 soap = 0.5 + 0.5 * cos(6.2832 * (thin * 0.55 + vec3(0.0, 0.33, 0.62)));
-              film += (mix(vec3(0.75, 0.8, 0.72), soap, 0.55) * (0.02 + 0.42 * rim)) * (0.5 + 0.5 * smoothstep(-0.2, 0.7, n.y));
+              film += (mix(vec3(0.75, 0.8, 0.72), soap, 0.55) * (0.02 + 0.42 * rim)) * (0.25 + 0.75 * whole) * (0.5 + 0.5 * smoothstep(-0.2, 0.7, n.y));
               vec3 h = normalize(vec3(-0.45, 0.8, 0.4));
               film += vec3(1.0, 0.95, 0.85) * 0.5 * smoothstep(0.975, 0.995, dot(n, normalize(mat3(uEye) * h))) ;
             }
