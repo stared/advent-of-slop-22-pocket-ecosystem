@@ -239,6 +239,11 @@ const start = (): void => {
   let sinceSample = 0;
   let slow = 0;
   let most = 8;
+  // A browser may cap the frame rate, to save the battery for one. Then drawing less would only blur.
+  let limit = 0.021;
+  let mean = 0.016;
+  let probe = 0;
+  let idle = 0;
   const target = new THREE.Vector3();
 
   const advance = (steps: number): void => {
@@ -318,16 +323,34 @@ const start = (): void => {
     requestAnimationFrame(frame);
     const real = (now - previous) / 1000;
     previous = now;
+    if (probe > 0) {
+      // Nothing is drawn for a few frames: this is the pace of the browser itself.
+      if (--probe < 8) idle += real / 8;
+      if (probe > 0) return;
+      limit = Math.max(0.021, idle * 1.25);
+      // Already as fast as the browser goes.
+      if (mean < limit) return;
+      if (haste > 0.3 && most > 3) most--;
+      else if (scale > 0.8) {
+        scale *= 0.85;
+        resize();
+      }
+      return;
+    }
     const dt = Math.min(0.05, real);
     clock += dt;
     // Keep it smooth: first fewer pixels, then fewer steps when racing.
-    if (real < 0.3) slow += ((real > 0.021 ? 1 : 0) - slow) * 0.025;
+    if (real < 0.3) {
+      const blend = 1 - Math.exp(-real * 1.5);
+      slow += ((real > limit ? 1 : 0) - slow) * blend;
+      mean += (real - mean) * blend;
+    }
+    if (mean < limit * 0.6) limit = 0.021;
     if (slow > 0.6) {
       slow = 0;
-      if (haste > 0.3 && most > 3) most--;
-      else if (haste < 0.05 && scale > 0.8) {
-        scale *= 0.85;
-        resize();
+      if ((haste > 0.3 && most > 3) || (haste < 0.05 && scale > 0.8)) {
+        probe = 11;
+        idle = 0;
       }
     }
 
@@ -343,7 +366,7 @@ const start = (): void => {
     }
     if (opening > 0) opening = Math.max(0, opening - dt / 14);
     owed += dt * 60 * (1 + (most - 1) * Math.max(haste, opening > 0 ? 0.28 : 0));
-    const steps = Math.min(most, Math.floor(owed));
+    const steps = Math.min(most * Math.round(limit / 0.021), Math.floor(owed));
     owed = Math.min(1, owed - steps);
     if (steps > 0) advance(steps);
     weather(dt);
@@ -385,7 +408,7 @@ const start = (): void => {
     requestAnimationFrame(frame);
   };
   void grow();
-  if (params.has('debug')) Object.assign(window, { jar: { sound, sim, life, view, goal, world, post, renderer, terrain, screen: (x: number, z: number) => { const v = new THREE.Vector3(x, terrain.height(x, z), z).project(camera); return [((v.x + 1) / 2) * innerWidth, ((1 - v.y) / 2) * innerHeight]; }, stats: () => ({ scale, most, slow, steps: sim.steps }) } });
+  if (params.has('debug')) Object.assign(window, { jar: { sound, sim, life, view, goal, world, post, renderer, terrain, screen: (x: number, z: number) => { const v = new THREE.Vector3(x, terrain.height(x, z), z).project(camera); return [((v.x + 1) / 2) * innerWidth, ((1 - v.y) / 2) * innerHeight]; }, stats: () => ({ scale, most, slow, limit, steps: sim.steps }) } });
 };
 
 try {

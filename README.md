@@ -15,9 +15,12 @@ and a recognition tag, which is its colour. There is no fitness function. Agents
 mutations; the rest starve, get killed, or gather into fruiting bodies whose spores start again elsewhere.
 
 - `src/sim.ts`: agents, trails, bacteria, contraction waves (WebGL 2, through three.js)
-- `src/life.ts`: fruiting, spores and mating, springtails, the parasite of the commonest strain
-- `src/terrain.ts`, `src/world.ts`, `src/post.ts`: the ground, the slime as a translucent gel, and the lens
+- `src/life.ts`: fruiting, spores and mating, springtails, the build of each genus, the parasite of the commonest strain
+- `src/terrain.ts`, `src/world.ts`, `src/post.ts`: the ground, plants and light, the slime as a translucent gel, and the lens
+- `src/snail.ts`: a snail that grazes, and hides when warmed
 - `src/ui.ts`, `src/sound.ts`: names of strains, the river of their history, the sound
+
+Day turns to night and back, it rains now and then, and the genera seen in fruit are collected in the browser.
 
 `?age=9000` opens an older patch, and `?view=turn,tilt,distance,x,z` places the camera.
 
@@ -36,10 +39,11 @@ What is invented is listed in the page, under "Field notes".
 
 ## How it was made
 
-Claude Opus 5.6 in Claude Code, from one prompt and one round of critique. Parameters were chosen by running variants side by side and comparing
-population, diversity and pictures.
+Claude Opus 5.6 in Claude Code, from one prompt, one round of critique, and a request to go
+on for two hours. Parameters were chosen by running variants side by side and comparing population, diversity and
+pictures.
 
-Tokens, from `/usage` after the first version (the redraw without the glass jar came later and is not counted):
+Tokens, from `/usage` after the first version (everything after it, the redraw and two more hours of work, is not counted):
 
 - Claude Opus 5.6: 101.3k output, 595 input, 3.7M cache read, 166.5k cache write
 - Claude Haiku 5.5, for 7 web searches: 7.1k output, 100.7k input
