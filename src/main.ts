@@ -346,7 +346,7 @@ const start = (): void => {
       // Already as fast as the browser goes.
       if (mean < limit) return;
       if (haste > 0.3 && most > 3) most--;
-      else if (scale > 0.8) {
+      else if (scale > 0.55) {
         scale *= 0.85;
         resize();
       }
@@ -363,7 +363,7 @@ const start = (): void => {
     if (mean < limit * 0.6) limit = 0.021;
     if (slow > 0.6) {
       slow = 0;
-      if ((haste > 0.3 && most > 3) || (haste < 0.05 && scale > 0.8)) {
+      if ((haste > 0.3 && most > 3) || (haste < 0.05 && scale > 0.55)) {
         probe = 11;
         idle = 0;
       }
