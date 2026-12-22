@@ -180,12 +180,13 @@ void main() {
     + unlike(a, b) + 0.0035 * uBlight[bin] + 0.0006 * uDay * texture(tLight, uv).r;
   float hurt = 0.017 * stranger / (1.0 + 0.3 * stranger) * (0.3 + theirs) * (1.2 - 0.5 * b.y);
   float prey = 0.0075 * stranger / (1.0 + 0.3 * stranger) * b.y;
-  energy += rate * (eat + prey - cost - hurt);
+  // Warmth itself feeds a little and wears out more, so that generations follow each other faster there.
+  energy += rate * (eat + prey - cost - hurt) + 0.014 * warm;
   // What one part of a plasmodium eats, streaming carries to the rest.
   if (t.x > 0.05 && energy > 0.0) energy += 0.03 * smoothstep(0.5, 1.0, k) * (e.z / t.x - energy);
   energy = min(energy, 2.4);
   // Live fast, die young: early dividers wear out sooner.
-  if (r.w < (0.00015 + 0.0005 * (1.0 - b.w) * (1.0 - b.w)) * rate) energy = 0.0;
+  if (r.w < (0.00015 + 0.0005 * (1.0 - b.w) * (1.0 - b.w)) * rate + 0.020 * warm) energy = 0.0;
   for (int g = 0; g < ${GRAZE}; g++) if (distance(p, uGraze[g].xy) < uGraze[g].z && r.y < 0.12) energy = 0.0;
 
   oS = vec4(q, mod(h, TAU), max(energy, 0.0));
@@ -273,7 +274,7 @@ void main() {
   oTrail = mix(old, tr, 0.42) * 0.925 + d0;
   oTrait = mix(texelFetch(tTrait, p, 0), ge, 0.42) * 0.925 + texelFetch(tD2, p, 0);
   float food = mix(e.x, en.x, 0.03);
-  food += 0.012 * (1.0 + 0.6 * uDamp) * uLean * food * (1.0 - food / max(cap, 0.02)) + 0.00003 * cap + 0.012 * e.w - 0.2 * d1.x;
+  food += 0.012 * (1.0 + 0.6 * uDamp) * uLean * (1.0 + 5.0 * uWarm.w * exp(-dot(pos - uWarm.xy, pos - uWarm.xy) / (uWarm.z * uWarm.z))) * food * (1.0 - food / max(cap, 0.02)) + 0.00003 * cap + 0.012 * e.w - 0.2 * d1.x;
   float litter = mix(e.w, en.w, 0.1) * 0.988 + 0.16 * d1.z;
   for (int k = 0; k < ${DROP}; k++) {
     float d = distance(pos, uDrop[k].xy) / max(uDrop[k].z, 1e-4);
