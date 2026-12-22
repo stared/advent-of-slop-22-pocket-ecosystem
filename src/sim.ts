@@ -68,6 +68,8 @@ vec4 gauss4() {
   vec2 r = sqrt(-2.0 * log(u.xz));
   return vec4(r.x * cos(TAU * u.y), r.x * sin(TAU * u.y), r.y * cos(TAU * u.w), r.y * sin(TAU * u.w));
 }
+/** Not a number, or without end. Tested by its bits, as compilers may assume that there is no such thing. */
+bool broken(vec4 v) { return any(equal(floatBitsToUint(v) & 0x7f800000u, uvec4(0x7f800000u))); }
 float threshold(vec4 b) { return 0.7 + 0.6 * b.w; }
 float warmAt(vec2 p) {
   float w = uWarm.w * exp(-dot(p - uWarm.xy, p - uWarm.xy) / (uWarm.z * uWarm.z));
@@ -103,9 +105,12 @@ float taste(vec2 p, vec2 dir, float aggression, float energy, vec4 ways, float s
 void main() {
   ivec2 ip = ivec2(gl_FragCoord.xy);
   vec4 s = texelFetch(tS, ip, 0), a = texelFetch(tA, ip, 0), b = texelFetch(tB, ip, 0), c = texelFetch(tC, ip, 0);
+  // One such particle would spoil its neighbours, and they theirs, until nothing is left.
+  if (broken(s) || broken(a) || broken(b) || broken(c)) { oS = vec4(0.0); oA = oB = vec4(0.5); oC = vec4(0.0); return; }
   // Slots are paired anew at each step. When one of a pair is empty and the other is well fed, it divides into it.
   ivec2 jp = ip ^ uXor;
   vec4 s2 = texelFetch(tS, jp, 0);
+  if (broken(s2)) s2 = vec4(0.0);
   rs = uvec4(uvec2(ip), uSeed, uint(ip.x) * 7919u + uint(ip.y));
   rand4();
   vec4 r = rand4();

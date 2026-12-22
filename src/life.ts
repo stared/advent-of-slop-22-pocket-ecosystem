@@ -121,6 +121,8 @@ export class Life {
 
   /** Slots are finite, so a wanted number of newborns is a chance per empty slot. */
   private germinate(genome: Genome, x: number, z: number, wanted: number): void {
+    // One bad number would spread through the whole patch.
+    if (!Number.isFinite(x + z)) return;
     const empty = Math.max(1000, (1 - this.share) * this.sim.side ** 2);
     this.sim.sow({ x, z, r: 0.014, chance: Math.min(0.05, wanted / empty / 10), genome }, 10);
   }

@@ -375,7 +375,8 @@ const start = (): void => {
 
   const frame = (now: number): void => {
     requestAnimationFrame(frame);
-    const real = (now - previous) / 1000;
+    // The first frame may be stamped before the clock was read.
+    const real = Math.max(0, now - previous) / 1000;
     previous = now;
     if (probe > 0) {
       // Nothing is drawn for a few frames: this is the pace of the browser itself.
