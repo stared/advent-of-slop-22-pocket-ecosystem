@@ -1,32 +1,39 @@
-# My Advent of AI Slop entry
+# Pocket Ecosystem
 
-A template for [Advent of AI Slop](https://advent-of-slop.quesma.com): one small web page a day, 1 to 24 December
-2026, built with any AI tool and published on your own GitHub Pages. One copy of this template per day.
+Day 22 of [Advent of AI Slop](https://advent-of-slop.quesma.com/day/22/): a jar of moss in which slime moulds
+forage, fuse, fight, fruit and evolve.
 
-1. **Use this template** (the green button above) to make your own copy. Owner: you. Visibility: public. Name: the
-   one shown behind the day's door, such as `advent-of-slop-01-living-fishtank`.
-2. Switch on publishing, as below.
-3. Tell your coding agent what you want to build, and give it the instructions shown next to the day's idea.
+- **Move** over the ground to warm it: life there runs faster and mutates more.
+- **Press and hold** (or hold space) to let the generations race.
+- **Drag** outside the jar, or with the right button, to turn it; scroll to look closer.
 
-## Publishing
+## How it works
 
-Every push to `main` publishes the page at `https://<you>.github.io/<repository>/`. GitHub needs it switched on
-once per repository:
+Up to 262,144 agents live on the GPU, each with eight genes: how it senses, turns, moves, eats, fights and divides,
+and a recognition tag, which is its colour. There is no fitness function. Agents that eat enough divide, with
+mutations; the rest starve, get killed, or gather into fruiting bodies whose spores start again elsewhere.
 
-- **Settings > Pages > Source: GitHub Actions**
-- or, with the GitHub CLI: `gh api -X POST "repos/{owner}/{repo}/pages" -f build_type=workflow`
+- `src/sim.ts`: agents, trails, bacteria, contraction waves (WebGL 2, through three.js)
+- `src/life.ts`: fruiting, spores and mating, springtails, the parasite of the commonest strain
+- `src/terrain.ts`, `src/world.ts`, `src/post.ts`: the jar and how it is drawn
+- `src/ui.ts`, `src/sound.ts`: names of strains, the river of their history, the sound
 
-If a "Publish" run failed before that, open it in the **Actions** tab and press **Re-run all jobs**.
+`?age=9000` opens an older jar, and `?view=turn,tilt,distance,x,z` places the camera.
 
-## More
+## Sources
 
-Step by step, from no GitHub account at all: [how to start](https://advent-of-slop.quesma.com/start/).
+No external pictures, sounds or data: all is generated. The biology it leans on:
 
-It is Vite and TypeScript with pnpm, and a workflow that publishes every push to `main`. What you build is yours
-to choose. Details for you and your agent: [AGENTS.md](AGENTS.md).
+- Jones, [particle model of *Physarum* transport networks](https://uwe-repository.worktribe.com/output/985963/influences-on-the-formation-and-evolution-of-physarum-polycephalum-inspired-emergent-transport-networks)
+- Tero et al. 2010, [Rules for biologically inspired adaptive network design](https://pubmed.ncbi.nlm.nih.gov/20093467/)
+- Alim et al. 2013, [Random network peristalsis in *Physarum*](https://pmc.ncbi.nlm.nih.gov/articles/PMC3746869)
+- Reid et al. 2012, [Slime mold uses an externalized spatial "memory"](https://pmc.ncbi.nlm.nih.gov/articles/PMC3491460)
+- [Segregation of factors controlling fusion between plasmodia](https://cambridge.org/core/services/aop-cambridge-core/content/view/71A96207B25F1F210838ECB237E536E2/S0016672300011630a.pdf/segregation-of-factors-controlling-fusion-between-plasmodia-of-the-true-slime-mould-physarum-polycephalum.pdf)
+- [Starvation and light in sporulation](https://pmc.ncbi.nlm.nih.gov/articles/PMC94813/)
 
-```sh
-pnpm install
-pnpm dev      # http://localhost:5173/
-pnpm build
-```
+What is invented is listed in the page, under "Field notes".
+
+## How it was made
+
+Claude Opus 5.6 in Claude Code, from one prompt. Parameters were chosen by running variants side by side and comparing
+population, diversity and pictures. Tokens used: not recorded; `/usage` in the session shows them.

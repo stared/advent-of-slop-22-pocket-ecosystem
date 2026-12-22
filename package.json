@@ -1,5 +1,5 @@
 {
-  "name": "advent-of-slop-entry",
+  "name": "advent-of-slop-22-pocket-ecosystem",
   "type": "module",
   "private": true,
   "scripts": {
@@ -9,7 +9,11 @@
   },
   "packageManager": "pnpm@11.5.2",
   "devDependencies": {
+    "@types/three": "^0.187.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.8"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
   }
 }

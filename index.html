@@ -11,12 +11,71 @@
     <meta property="og:url" content="%VITE_SITE_URL%/" />
     <meta property="og:image" content="%VITE_SITE_URL%/preview.png" />
     <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Cpath d=%27M16 30V16%27 stroke=%27%23806a1c%27 stroke-width=%273%27/%3E%3Cg fill=%27%23f2c511%27%3E%3Ccircle cx=%2710%27 cy=%2713%27 r=%277%27/%3E%3Ccircle cx=%2722%27 cy=%2713%27 r=%277%27/%3E%3Ccircle cx=%2716%27 cy=%278%27 r=%277%27/%3E%3C/g%3E%3C/svg%3E" />
     <script type="module" src="./src/badge.ts"></script>
     <script type="module" src="./src/main.ts"></script>
   </head>
   <body>
     <!-- day: the day of December this was made for, 1 to 24. name: the title of that day. -->
     <advent-badge day="22" name="Pocket ecosystem"></advent-badge>
-    <main id="app"></main>
+    <main id="app">
+      <canvas id="jar" tabindex="0" aria-label="A glass jar of moss in which slime moulds grow, fight, fruit and evolve. Arrow keys turn it, plus and minus zoom, hold space to let time race."></canvas>
+      <section class="panel"><h1></h1><p></p></section>
+      <div class="controls">
+        <button type="button" id="open-notes">Field notes</button>
+        <button type="button" id="sound">Sound on</button>
+      </div>
+      <div class="river"><canvas aria-hidden="true"></canvas><span></span></div>
+      <dialog id="notes" aria-labelledby="notes-title">
+        <h2 id="notes-title">Field notes</h2>
+        <p>
+          Slime moulds are neither fungi nor animals. The feeding stage, a plasmodium, is one giant cell with many
+          nuclei that crawls, eats bacteria and has no brain. This jar holds up to a quarter of a million particles of
+          slime, each with its own eight genes. Nobody scores them: whoever eats, survives and divides is the next
+          generation.
+        </p>
+        <dl>
+          <dt>Veins</dt>
+          <dd>
+            Each particle smells ahead at three points and turns to the strongest, which is enough for networks to
+            form (<a href="https://uwe-repository.worktribe.com/output/985963/influences-on-the-formation-and-evolution-of-physarum-polycephalum-inspired-emergent-transport-networks">Jones</a>).
+            Real ones, fed at the places of cities, rival the
+            <a href="https://pubmed.ncbi.nlm.nih.gov/20093467/">Tokyo railways</a>.
+          </dd>
+          <dt>Pulse</dt>
+          <dd>
+            Veins squeeze in waves, about once in
+            <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC3746869">100 seconds</a>, which here takes about four. The
+            stream shares food: the hungry end lives on what the other end eats.
+          </dd>
+          <dt>Memory</dt>
+          <dd>
+            They leave slime behind and
+            <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC3491460">avoid where they have already been</a>. Look for
+            the dark glaze on the ground.
+          </dd>
+          <dt>Friend or enemy</dt>
+          <dd>
+            Plasmodia fuse only when their
+            <a href="https://cambridge.org/core/services/aop-cambridge-core/content/view/71A96207B25F1F210838ECB237E536E2/S0016672300011630a.pdf/segregation-of-factors-controlling-fusion-between-plasmodia-of-the-true-slime-mould-physarum-polycephalum.pdf">recognition genes match</a>.
+            Here that gene is the colour. Kin merge, strangers steer apart or kill each other, and leave a brown seam.
+          </dd>
+          <dt>Fruit</dt>
+          <dd>
+            <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC94813/">Starvation</a> makes them gather, give up crawling
+            and grow fruiting bodies. The eight shapes follow real genera, from <i>Physarum</i> to <i>Diachea</i>. They
+            burst, spores drift off, and some mate on landing and mix their genes.
+          </dd>
+          <dt>Neighbours</dt>
+          <dd>Springtails graze on the slime and carry spores away. Bacteria grow back as pale film, faster where something died.</dd>
+          <dt>What is invented</dt>
+          <dd>
+            The pace, the prices of the genes, the exact colours, the faint glow at night, and a parasite that
+            follows the commonest strain, so that no colour wins for ever. Real genera do not evolve into each other over an afternoon.
+          </dd>
+        </dl>
+        <form method="dialog"><button>Back to the jar</button></form>
+      </dialog>
+    </main>
   </body>
 </html>

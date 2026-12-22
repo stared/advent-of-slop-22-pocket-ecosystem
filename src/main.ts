@@ -1,4 +1,323 @@
-// The page starts here. This line only shows that it is published.
-const app = document.querySelector<HTMLElement>('#app');
-if (app === null) throw new Error('Missing #app in index.html');
-app.textContent = 'Nothing here yet.';
+import * as THREE from 'three';
+import './style.css';
+import { Life } from './life';
+import { Post } from './post';
+import { Sim } from './sim';
+import { Sound } from './sound';
+import { Terrain } from './terrain';
+import { Panel, strainAt } from './ui';
+import { World } from './world';
+
+const canvas = document.querySelector<HTMLCanvasElement>('#jar')!;
+const params = new URLSearchParams(location.search);
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const small = Math.min(screen.width, screen.height) < 600 || matchMedia('(pointer: coarse)').matches;
+
+const fail = (): void => {
+  const note = document.createElement('p');
+  note.className = 'failure';
+  note.textContent = 'This jar needs WebGL 2 with float textures, which this browser does not offer. Try a recent Chrome, Firefox or Safari.';
+  document.querySelector('#app')!.replaceChildren(note);
+};
+
+const start = (): void => {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+  const gl = renderer.getContext() as WebGL2RenderingContext;
+  const full = gl.getExtension('EXT_color_buffer_float') !== null;
+  if (!full && gl.getExtension('EXT_color_buffer_half_float') === null) return fail();
+  renderer.autoClear = false;
+  renderer.setClearColor(0x000000, 0);
+
+  const sunDir = new THREE.Vector3(0.5, 0.6, 0.3).normalize();
+  const terrain = new Terrain(gl.getExtension('OES_texture_float_linear') !== null);
+  const sim = new Sim(renderer, terrain, sunDir, { side: small ? 256 : 512, grid: small ? 640 : 1024, full });
+  const life = new Life(sim, terrain);
+  const world = new World(sim, terrain, sunDir, small ? 0.55 : 1);
+  const post = new Post(renderer, small ? 2 : 4);
+  const panel = new Panel();
+  const sound = new Sound();
+  const camera = new THREE.PerspectiveCamera(27, 1, 0.1, 60);
+
+  // View
+  const view = { turn: 0.35, tilt: 0.46, far: 4.3, x: 0, z: 0 };
+  const goal = { ...view };
+  let scale = Math.min(devicePixelRatio, small ? 1.5 : 1.75);
+  const resize = (): void => {
+    const w = innerWidth;
+    const h = innerHeight;
+    renderer.setPixelRatio(1);
+    renderer.setSize(Math.round(w * scale), Math.round(h * scale), false);
+    post.resize(Math.round(w * scale), Math.round(h * scale));
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    world.shared.uScale!.value = (h * scale) / Math.tan((camera.fov * Math.PI) / 360) / 2;
+  };
+  addEventListener('resize', resize);
+  resize();
+
+  // Pointer: over the ground it warms, held it lets time race, outside the jar it turns the view.
+  const pointer = new THREE.Vector2(9, 9);
+  const touches = new Map<number, { x: number; y: number }>();
+  const ray = new THREE.Raycaster();
+  let over: THREE.Vector3 | null = null;
+  let inside = false;
+  let held = false;
+  let turning = false;
+  let touched = false;
+  let lastTouch = -99;
+  let haste = 0;
+  let pinch = 0;
+  const pick = (): THREE.Vector3 | null => {
+    if (!inside) return null;
+    ray.setFromCamera(pointer, camera);
+    return terrain.hit(ray.ray);
+  };
+  const place = (e: PointerEvent): void => {
+    pointer.set((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2);
+    inside = true;
+  };
+  const orbit = (dx: number, dy: number): void => {
+    goal.turn += dx * 0.006;
+    goal.tilt = Math.min(1.45, Math.max(0.12, goal.tilt + dy * 0.005));
+    lastTouch = clock;
+  };
+  const zoom = (factor: number, toward: THREE.Vector3 | null): void => {
+    const before = goal.far;
+    goal.far = Math.min(6.5, Math.max(0.55, goal.far * factor));
+    const k = 1 - goal.far / before;
+    if (toward !== null && k > 0) {
+      goal.x += (toward.x - goal.x) * k;
+      goal.z += (toward.z - goal.z) * k;
+    }
+    const loose = Math.min(1, Math.max(0, (4.2 - goal.far) / 1.6));
+    goal.x *= loose;
+    goal.z *= loose;
+    lastTouch = clock;
+  };
+  canvas.addEventListener('pointerdown', (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    place(e);
+    over = pick();
+    if (touches.size === 2) {
+      held = false;
+      turning = true;
+      pinch = 0;
+    } else if (over === null || e.button === 2 || e.shiftKey) turning = true;
+    else {
+      held = true;
+      sim.pulse.set(over.x, over.z, 0, 1);
+      sound.note(life.agents[0]?.tag ?? 0, over.x, 0.6, -1);
+    }
+    canvas.classList.toggle('turning', turning);
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    const from = touches.get(e.pointerId);
+    if (from !== undefined && turning) {
+      orbit((e.clientX - from.x) / touches.size, (e.clientY - from.y) / touches.size);
+    }
+    if (from !== undefined) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size === 2) {
+      const [a, b] = [...touches.values()];
+      const d = Math.hypot(a!.x - b!.x, a!.y - b!.y);
+      if (pinch > 0) zoom(pinch / d, null);
+      pinch = d;
+    }
+    place(e);
+  });
+  const release = (e: PointerEvent): void => {
+    touches.delete(e.pointerId);
+    held = false;
+    pinch = 0;
+    if (touches.size === 0) turning = false;
+    if (e.pointerType === 'touch' && touches.size === 0) inside = false;
+    canvas.classList.toggle('turning', turning);
+  };
+  canvas.addEventListener('pointerup', release);
+  canvas.addEventListener('pointercancel', release);
+  canvas.addEventListener('pointerleave', () => (inside = touches.size > 0));
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    zoom(Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.004), over);
+  }, { passive: false });
+  let spaceHeld = false;
+  canvas.addEventListener('keydown', (e) => {
+    const turn = { ArrowLeft: [-14, 0], ArrowRight: [14, 0], ArrowUp: [0, 14], ArrowDown: [0, -14] }[e.key];
+    if (turn !== undefined) orbit(turn[0]!, turn[1]!);
+    else if (e.key === '+' || e.key === '=') zoom(0.9, null);
+    else if (e.key === '-') zoom(1.1, null);
+    else if (e.key === ' ') spaceHeld = true;
+    else return;
+    e.preventDefault();
+  });
+  addEventListener('keyup', (e) => { if (e.key === ' ') spaceHeld = false; });
+  addEventListener('blur', () => (held = spaceHeld = false));
+
+  const soundButton = document.querySelector<HTMLButtonElement>('#sound')!;
+  soundButton.addEventListener('click', () => {
+    const on = sound.toggle();
+    soundButton.textContent = on ? 'Sound off' : 'Sound on';
+  });
+  const notes = document.querySelector<HTMLDialogElement>('#notes')!;
+  document.querySelector('#open-notes')!.addEventListener('click', () => notes.showModal());
+  notes.addEventListener('click', (e) => { if (e.target === notes) notes.close(); });
+  life.onEvent = (kind, tag, x) => sound.note(tag, x, kind === 'burst' ? 0.9 : 0.45, kind === 'burst' ? 1 : kind === 'land' ? 0 : -1);
+
+  // Sun: a day lasts about three minutes at rest.
+  const DAY = 10800;
+  const color = (u: string, day: number, night: [number, number, number], low: [number, number, number], high: [number, number, number], dusk: number): void => {
+    const lit = high.map((v, k) => v * (1 - dusk) + low[k]! * dusk);
+    (world.shared[u]!.value as THREE.Color).setRGB(...(lit.map((v, k) => v * day + night[k]! * (1 - day)) as [number, number, number]));
+  };
+  const shine = (): void => {
+    const t = (sim.steps / DAY + 0.14) % 1;
+    // Two thirds of the cycle are day.
+    const sun = t < 0.66 ? t / 0.66 : (t - 0.66) / 0.34;
+    const isDay = t < 0.66;
+    const rise = Math.sin(Math.PI * sun);
+    const edge = Math.min(1, rise * 5);
+    const day = isDay ? 0.5 + 0.5 * edge : 0.5 - 0.5 * edge;
+    const an = -0.6 + sun * 2.3;
+    const up = 0.2 + 0.75 * rise;
+    sunDir.set(Math.cos(an) * 0.8, up, -Math.sin(an) * 0.75 + 0.15).normalize();
+    const dusk = 1 - Math.min(1, rise * 1.6);
+    const strength = 0.25 + 0.75 * edge;
+    color('uSunCol', day, [0.32, 0.42, 0.66], [3.3, 1.6, 0.7], [3.0, 2.6, 2.0], dusk);
+    (world.shared.uSunCol!.value as THREE.Color).multiplyScalar(strength);
+    color('uSkyCol', day, [0.1, 0.15, 0.24], [0.36, 0.34, 0.42], [0.36, 0.45, 0.47], dusk);
+    color('uGroundCol', day, [0.03, 0.045, 0.05], [0.12, 0.08, 0.06], [0.1, 0.11, 0.07], dusk);
+    color('uFog', day, [0.018, 0.034, 0.042], [0.2, 0.12, 0.085], [0.105, 0.15, 0.118], dusk);
+    color('uTop', day, [0.012, 0.024, 0.04], [0.07, 0.07, 0.085], [0.035, 0.06, 0.046], dusk);
+    color('uFloor', day, [0.02, 0.03, 0.034], [0.12, 0.07, 0.045], [0.1, 0.095, 0.066], dusk);
+    world.shared.uNight!.value = 1 - day;
+    sim.day = day * edge;
+  };
+
+  let clock = 0;
+  let previous = performance.now();
+  let owed = 0;
+  let sinceSample = 0;
+  let slow = 0;
+  let most = 8;
+  const target = new THREE.Vector3();
+
+  const advance = (steps: number): void => {
+    for (let k = 0; k < steps; k++) {
+      if (sim.pulse.w > 0) {
+        sim.pulse.z += 0.011;
+        sim.pulse.w = Math.max(0, 1 - sim.pulse.z / 1.6);
+      }
+      sim.step();
+    }
+    life.update(steps, sim.warm.x, sim.warm.y, sim.warm.w);
+    sinceSample += steps;
+    if (sinceSample >= 24) {
+      sinceSample = 0;
+      void sim.sample().then((s) => {
+        if (s === null) return;
+        life.observe(s.agents, s.share);
+        panel.draw(life);
+        if (touched) panel.strain(life, over === null ? null : strainAt(life, over.x, over.z));
+      });
+    }
+  };
+
+  const draw = (dt: number): void => {
+    if (!calm && clock - lastTouch > 4 && over === null) goal.turn += dt * 0.025;
+    const ease = 1 - Math.exp(-dt * 5);
+    for (const k of ['turn', 'tilt', 'far', 'x', 'z'] as const) view[k] += (goal[k] - view[k]) * ease;
+    const portrait = Math.max(1, 1.12 / camera.aspect);
+    const far = view.far * (view.far > 2.5 ? portrait : 1 + (portrait - 1) * Math.max(0, (view.far - 1) / 1.5));
+    const close = Math.min(1, Math.max(0, (4.3 - view.far) / 2.6));
+    target.set(view.x, -0.12 + close * (0.12 + terrain.height(view.x, view.z)), view.z);
+    camera.position.set(
+      target.x + Math.sin(view.turn) * Math.cos(view.tilt) * far,
+      target.y + Math.sin(view.tilt) * far,
+      target.z + Math.cos(view.turn) * Math.cos(view.tilt) * far,
+    );
+    camera.position.y = Math.max(camera.position.y, 0.09);
+    camera.lookAt(target);
+    camera.updateMatrixWorld();
+    const sharp = over ?? target;
+    const depth = Math.max(0.2, sharp.clone().sub(camera.position).dot(camera.getWorldDirection(new THREE.Vector3())));
+    post.focus.value += (depth - post.focus.value) * (1 - Math.exp(-dt * 4));
+    world.shared.uDome!.value = 1 - 0.85 * close;
+    post.aperture.value = 0.02 + 0.012 * close;
+    (world.shared.uCam!.value as THREE.Vector3).copy(camera.position);
+    world.update(life, clock);
+    sim.light();
+    post.render(world.scene, camera, clock);
+  };
+
+  const frame = (now: number): void => {
+    requestAnimationFrame(frame);
+    const real = (now - previous) / 1000;
+    previous = now;
+    const dt = Math.min(0.05, real);
+    clock += dt;
+    // Keep it smooth: first fewer pixels, then fewer steps when racing.
+    if (real < 0.3) slow += ((real > 0.03 ? 1 : 0) - slow) * 0.03;
+    if (slow > 0.6) {
+      slow = 0;
+      if (haste > 0.3 && most > 3) most--;
+      else if (scale > 0.8) {
+        scale *= 0.85;
+        resize();
+      }
+    }
+
+    over = turning ? null : pick();
+    if (over !== null && !touched) touched = true;
+    const racing = held || spaceHeld;
+    haste += ((racing ? 1 : 0) - haste) * (1 - Math.exp(-dt * 2.2));
+    const heat = over === null ? 0 : held ? 1.6 : 0.75;
+    sim.warm.w += (heat - sim.warm.w) * (1 - Math.exp(-dt * 4));
+    if (over !== null) {
+      sim.warm.x = over.x;
+      sim.warm.y = over.z;
+      (world.shared.uWarmPos!.value as THREE.Vector3).copy(over);
+    }
+    owed += dt * 60 * (1 + (most - 1) * haste);
+    const steps = Math.min(most, Math.floor(owed));
+    owed = Math.min(1, owed - steps);
+    if (steps > 0) advance(steps);
+    shine();
+    sound.breathe(clock * 0.55, haste);
+    draw(dt);
+  };
+
+  panel.intro();
+  shine();
+  // `?age=4000` opens an older jar, and `?view=turn,tilt,distance,x,z` sets the camera, for screenshots and tests.
+  const shot = params.get('view')?.split(',').map(Number);
+  if (shot?.length === 5) {
+    (['turn', 'tilt', 'far', 'x', 'z'] as const).forEach((k, i) => (view[k] = goal[k] = shot[i]!));
+    lastTouch = 1e9;
+  }
+  const age = Number(params.get('age') ?? 700);
+  const grow = async (): Promise<void> => {
+    while (sim.steps < age) {
+      for (let k = 0; k < 24; k += 4) {
+        for (let j = 0; j < 4; j++) sim.step();
+        life.update(4, 9, 9, 0);
+      }
+      const s = await sim.sample();
+      if (s !== null) life.observe(s.agents, s.share);
+    }
+    shine();
+    panel.draw(life);
+    previous = performance.now();
+    document.documentElement.dataset.ready = 'yes';
+    requestAnimationFrame(frame);
+  };
+  void grow();
+  if (params.has('debug')) Object.assign(window, { jar: { sim, life, view, goal, stats: () => ({ scale, most, slow, steps: sim.steps }) } });
+};
+
+try {
+  start();
+} catch (error) {
+  console.error(error);
+  fail();
+}

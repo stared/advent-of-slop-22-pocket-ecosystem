@@ -1,0 +1,516 @@
+import * as THREE from 'three';
+import { common, quadVertex } from './glsl';
+import type { Genome } from './strains';
+import type { Terrain } from './terrain';
+
+export const GATHER = 12;
+export const SPAWN = 8;
+export const GRAZE = 14;
+export const DROP = 6;
+export const BINS = 16;
+/** Side of the square of agents that is read back to the CPU: a fair sample, since slots say nothing of place. */
+export const SAMPLE = 64;
+
+export type Agent = Genome & { x: number; z: number; energy: number; generation: number; hunger: number };
+export type Spawn = { x: number; z: number; r: number; chance: number; genome: Genome };
+
+const agentShader = /* glsl */ `
+${common}
+layout(location = 0) out vec4 oS;
+layout(location = 1) out vec4 oA;
+layout(location = 2) out vec4 oB;
+layout(location = 3) out vec4 oC;
+uniform sampler2D tS, tA, tB, tC, tTrail, tEnv, tSurface, tHabitat, tLight;
+uniform ivec2 uXor;
+uniform uint uSeed;
+uniform float uTexel;
+uniform vec4 uWarm;
+uniform vec4 uPulse;                 // xz, radius of the ring, strength
+uniform float uDay;
+uniform vec4 uGather[${GATHER}];     // xz, tag, radius
+uniform vec4 uSpawn[${SPAWN}];       // xz, radius, chance
+uniform vec4 uSpawnA[${SPAWN}];
+uniform vec4 uSpawnB[${SPAWN}];
+uniform vec3 uGraze[${GRAZE}];
+uniform float uBlight[${BINS}];
+
+// Dividing costs the same for the small as for the large, which favours waiting.
+#define DIVIDE 0.075
+uvec4 rs;
+vec4 rand4() {
+  rs = rs * 1664525u + 1013904223u;
+  rs.x += rs.y * rs.w; rs.y += rs.z * rs.x; rs.z += rs.x * rs.y; rs.w += rs.y * rs.z;
+  rs ^= rs >> 16u;
+  rs.x += rs.y * rs.w; rs.y += rs.z * rs.x; rs.z += rs.x * rs.y; rs.w += rs.y * rs.z;
+  return vec4(rs) * (1.0 / 4294967296.0);
+}
+vec4 gauss4() {
+  vec4 u = max(rand4(), 1e-6);
+  vec2 r = sqrt(-2.0 * log(u.xz));
+  return vec4(r.x * cos(TAU * u.y), r.x * sin(TAU * u.y), r.y * cos(TAU * u.w), r.y * sin(TAU * u.w));
+}
+float threshold(vec4 b) { return 0.7 + 0.6 * b.w; }
+float warmAt(vec2 p) {
+  float w = uWarm.w * exp(-dot(p - uWarm.xy, p - uWarm.xy) / (uWarm.z * uWarm.z));
+  float d = (distance(p, uPulse.xy) - uPulse.z) / 0.05;
+  return w + uPulse.w * exp(-d * d);
+}
+float kin(vec4 t, vec2 dir) { return t.x > 1e-4 ? clamp(dot(t.yz, dir) / t.x, -1.0, 1.0) : 1.0; }
+
+/** How much an agent likes a place: kin and food attract, strangers, old slime, light and water repel. */
+float taste(vec2 p, vec2 dir, float aggression, float energy) {
+  vec2 uv = p * 0.5 + 0.5;
+  vec4 t = texture(tTrail, uv);
+  vec4 e = texture(tEnv, uv);
+  float k = kin(t, dir);
+  float crowd = t.x / (1.0 + 0.22 * t.x);
+  float self = smoothstep(0.35, 0.9, k);
+  float v = crowd * mix(mix(-1.9, 0.5, aggression), 1.0, self);
+  v += e.x * mix(1.9, 0.6, clamp(energy, 0.0, 1.0));
+  v -= 0.5 * e.y * exp(-2.0 * t.x);
+  v -= 0.55 * uDay * texture(tLight, uv).r;
+  v -= 9.0 * texture(tHabitat, uv).z;
+  v -= 9.0 * smoothstep(0.93, 0.98, length(p));
+  return v;
+}
+
+void main() {
+  ivec2 ip = ivec2(gl_FragCoord.xy);
+  vec4 s = texelFetch(tS, ip, 0), a = texelFetch(tA, ip, 0), b = texelFetch(tB, ip, 0), c = texelFetch(tC, ip, 0);
+  // Slots are paired anew at each step. When one of a pair is empty and the other is well fed, it divides into it.
+  ivec2 jp = ip ^ uXor;
+  vec4 s2 = texelFetch(tS, jp, 0);
+  rs = uvec4(uvec2(ip), uSeed, uint(ip.x) * 7919u + uint(ip.y));
+  rand4();
+  vec4 r = rand4();
+
+  if (s.w <= 0.0) {
+    vec4 b2 = texelFetch(tB, jp, 0);
+    oS = vec4(s.xyz, 0.0); oA = a; oB = b; oC = vec4(c.x, 0.0, 0.0, 0.0);
+    if (s2.w > threshold(b2)) {
+      vec4 a2 = texelFetch(tA, jp, 0);
+      float sigma = 0.022 * (1.0 + 3.0 * warmAt(s2.xy));
+      vec4 ga = gauss4() * sigma, gb = gauss4() * sigma;
+      // Rarely, a copy goes badly wrong.
+      if (r.x < 0.004 * (1.0 + 4.0 * warmAt(s2.xy))) { ga *= 9.0; gb *= vec4(7.0, 9.0, 9.0, 9.0); }
+      oS = vec4(s2.xy, s2.z + (r.y - 0.5) * 2.5, s2.w * 0.5 - DIVIDE);
+      oA = clamp(a2 + ga, 0.0, 1.0);
+      oB = vec4(mod(b2.x + gb.x * 0.9, TAU), clamp(b2.yzw + gb.yzw, 0.0, 1.0));
+      oC = vec4(texelFetch(tC, jp, 0).x + 1.0, 0.0, 0.0, 0.0);
+      return;
+    }
+    for (int k = 0; k < ${SPAWN}; k++) {
+      if (r.z < uSpawn[k].w) {
+        float an = r.x * TAU;
+        vec4 ga = gauss4() * 0.03, gb = gauss4() * 0.03;
+        oS = vec4(uSpawn[k].xy + uSpawn[k].z * sqrt(r.y) * vec2(cos(an), sin(an)), r.w * TAU, 0.7);
+        oA = clamp(uSpawnA[k] + ga, 0.0, 1.0);
+        oB = vec4(mod(uSpawnB[k].x + gb.x, TAU), clamp(uSpawnB[k].yzw + gb.yzw, 0.0, 1.0));
+        oC = vec4(c.x, 0.0, 0.0, 0.0);
+        return;
+      }
+      r.z -= uSpawn[k].w;
+      if (r.z < 0.0) return;
+    }
+    return;
+  }
+
+  float energy = s.w;
+  if (s2.w <= 0.0 && s.w > threshold(b)) energy = energy * 0.5 - DIVIDE;
+
+  vec2 p = s.xy;
+  vec2 uv = p * 0.5 + 0.5;
+  vec2 tag = vec2(cos(b.x), sin(b.x));
+  float warm = warmAt(p);
+  float rate = 1.0 + 2.5 * warm;
+  vec4 t = texture(tTrail, uv);
+  vec4 e = texture(tEnv, uv);
+
+  // Move: three sensors, one turn (Jones 2010).
+  float sa = mix(0.2, 1.25, a.x), ra = mix(0.15, 1.2, a.y);
+  float so = mix(9.0, 27.0, a.z) * uTexel;
+  float h = s.z;
+  float f0 = taste(p + so * vec2(cos(h), sin(h)), tag, b.y, energy);
+  float fl = taste(p + so * vec2(cos(h + sa), sin(h + sa)), tag, b.y, energy);
+  float fr = taste(p + so * vec2(cos(h - sa), sin(h - sa)), tag, b.y, energy);
+  if (f0 < fl && f0 < fr) h += r.x < 0.5 ? ra : -ra;
+  else if (fl > f0) h += ra;
+  else if (fr > f0) h -= ra;
+  h += (r.y - 0.5) * 0.22;
+
+  // Starving kin stream together to build a fruiting body.
+  for (int k = 0; k < ${GATHER}; k++) {
+    vec4 g = uGather[k];
+    if (g.w <= 0.0) continue;
+    vec2 d = g.xy - p;
+    float l = length(d);
+    if (l < g.w && dot(tag, vec2(cos(g.z), sin(g.z))) > 0.75) {
+      float want = atan(d.y, d.x);
+      h += atan(sin(want - h), cos(want - h)) * 0.45;
+      if (l < 0.03 && r.w < 0.04) energy = 0.0;
+    }
+  }
+
+  vec2 dir = vec2(cos(h), sin(h));
+  float y0 = texture(tSurface, uv).x;
+  float slope = (texture(tSurface, uv + dir * 0.004).x - y0) / 0.008;
+  float speed = mix(0.65, 1.7, a.w) * (1.0 + 0.5 * min(warm, 1.5)) * uTexel;
+  vec2 q = p + dir * speed / sqrt(1.0 + slope * slope);
+  if (length(q) > 0.975 || texture(tHabitat, q * 0.5 + 0.5).z > 0.5) { q = p; h = r.z * TAU; }
+
+  // Live: eat, pay, fight.
+  float k = kin(t, tag);
+  float stranger = t.x * (1.0 - smoothstep(0.2, 0.85, k));
+  float theirs = t.x > 1e-4 ? t.w / t.x : 0.0;
+  float eat = 0.017 * mix(0.35, 1.0, b.z) * mix(0.72, 1.15, a.w) * e.x / (e.x + 0.22);
+  int bin = int(b.x / TAU * ${BINS}.0) % ${BINS};
+  float cost = 0.0009 + 0.0018 * a.w * a.w + 0.0015 * b.y * b.y + 0.0002 * a.z + 0.0012 * (1.0 - b.w) * (1.0 - b.w) + 0.0042 * b.z * b.z
+    // A small fragment has much surface for its volume, and dries out.
+    + 0.003 * exp(-2.2 * t.x * smoothstep(0.3, 0.9, k))
+    + 0.0035 * uBlight[bin] + 0.0006 * uDay * texture(tLight, uv).r;
+  float hurt = 0.017 * stranger / (1.0 + 0.3 * stranger) * (0.3 + theirs) * (1.2 - 0.5 * b.y);
+  float prey = 0.0075 * stranger / (1.0 + 0.3 * stranger) * b.y;
+  energy += rate * (eat + prey - cost - hurt);
+  // What one part of a plasmodium eats, streaming carries to the rest.
+  if (t.x > 0.05 && energy > 0.0) energy += 0.03 * smoothstep(0.5, 1.0, k) * (e.z / t.x - energy);
+  energy = min(energy, 2.4);
+  // Live fast, die young: early dividers wear out sooner.
+  if (r.w < (0.00015 + 0.0005 * (1.0 - b.w) * (1.0 - b.w)) * rate) energy = 0.0;
+  for (int g = 0; g < ${GRAZE}; g++) if (distance(p, uGraze[g].xy) < uGraze[g].z && r.y < 0.12) energy = 0.0;
+
+  oS = vec4(q, mod(h, TAU), max(energy, 0.0));
+  oA = a;
+  oB = b;
+  oC = vec4(c.x, c.y + rate, mix(c.z, e.x < 0.12 && energy < 0.42 ? 1.0 : 0.0, 0.01 * rate), s.w > 0.0 && energy <= 0.0 ? 1.0 : 0.0);
+}
+`;
+
+const depositVertex = /* glsl */ `
+precision highp float;
+precision highp sampler2D;
+in vec3 position;
+uniform sampler2D tS, tB, tC, tEnv, tHabitat;
+uniform vec4 uWarm;
+uniform int uSide;
+out vec4 v0;
+out vec4 v1;
+void main() {
+  ivec2 ip = ivec2(gl_VertexID % uSide, gl_VertexID / uSide);
+  vec4 s = texelFetch(tS, ip, 0), b = texelFetch(tB, ip, 0);
+  float died = texelFetch(tC, ip, 0).w;
+  gl_PointSize = 1.0;
+  if (s.w <= 0.0 && died < 0.5) { gl_Position = vec4(9.0, 9.0, 9.0, 1.0); return; }
+  gl_Position = vec4(s.xy, 0.0, 1.0);
+  float m = s.w > 0.0 ? 0.16 : 0.0;
+  v0 = m * vec4(1.0, cos(b.x), sin(b.x), b.y);
+  float food = textureLod(tEnv, s.xy * 0.5 + 0.5, 0.0).x;
+  float warm = uWarm.w * exp(-dot(s.xy - uWarm.xy, s.xy - uWarm.xy) / (uWarm.z * uWarm.z));
+  float eat = 0.017 * mix(0.35, 1.0, b.z) * food / (food + 0.22) * (1.0 + 2.5 * warm);
+  v1 = vec4(s.w > 0.0 ? eat : 0.0, m * s.w, died, 0.0);
+}
+`;
+
+const depositFragment = /* glsl */ `
+precision highp float;
+layout(location = 0) out vec4 o0;
+layout(location = 1) out vec4 o1;
+in vec4 v0;
+in vec4 v1;
+void main() { o0 = v0; o1 = v1; }
+`;
+
+const fieldShader = /* glsl */ `
+${common}
+layout(location = 0) out vec4 oTrail;  // mass, mass * tag direction, mass * aggression
+layout(location = 1) out vec4 oEnv;    // bacteria, old slime, mass * energy, detritus
+layout(location = 2) out vec4 oOsc;    // contraction wave as a complex number, warmth left behind
+uniform sampler2D tTrail, tEnv, tOsc, tD0, tD1, tHabitat;
+uniform float uSeedF;
+uniform vec4 uWarm;
+uniform vec4 uPulse;
+uniform vec4 uDrop[${DROP}];
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  ivec2 top = textureSize(tTrail, 0) - 1;
+  vec4 tr = vec4(0.0), en = vec4(0.0);
+  vec2 z = vec2(0.0), z0 = texelFetch(tOsc, p, 0).xy;
+  float zw = 0.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    ivec2 q = clamp(p + ivec2(i, j), ivec2(0), top);
+    float w = (i == 0 ? 2.0 : 1.0) * (j == 0 ? 2.0 : 1.0) / 16.0;
+    vec4 t = texelFetch(tTrail, q, 0);
+    tr += w * t;
+    en += w * texelFetch(tEnv, q, 0);
+    z += w * t.x * texelFetch(tOsc, q, 0).xy;
+    zw += w * t.x;
+  }
+  vec4 old = texelFetch(tTrail, p, 0), e = texelFetch(tEnv, p, 0);
+  vec4 d0 = texelFetch(tD0, p, 0), d1 = texelFetch(tD1, p, 0);
+  vec2 uv = vUv0();
+  vec4 hab = texture(tHabitat, uv);
+  float cap = hab.x + 0.11 * (1.0 - hab.z);
+  vec2 pos = uv * 2.0 - 1.0;
+
+  // Mass, tag and energy spread and fade alike, so that their ratios stay honest averages.
+  oTrail = mix(old, tr, 0.42) * 0.925 + d0;
+  float food = mix(e.x, en.x, 0.03);
+  food += 0.012 * food * (1.0 - food / max(cap, 0.02)) + 0.00003 * cap + 0.012 * e.w - 0.2 * d1.x;
+  float litter = mix(e.w, en.w, 0.1) * 0.988 + 0.16 * d1.z;
+  for (int k = 0; k < ${DROP}; k++) {
+    float d = distance(pos, uDrop[k].xy) / max(uDrop[k].z, 1e-4);
+    litter += uDrop[k].w * exp(-d * d);
+  }
+  float slime = max(e.y * 0.9988, min(1.0, oTrail.x * 0.6));
+  oEnv = vec4(clamp(food, 0.0, 1.6), slime, mix(e.z, en.z, 0.42) * 0.925 + d1.y, min(litter, 2.0));
+
+  // Each patch of slime is an oscillator, faster where there is food, coupled to its neighbours.
+  vec2 zn = zw > 1e-4 ? z / zw : z0;
+  vec2 u = mix(z0, zn, 0.85);
+  float w = 0.024 + 0.03 * min(food, 1.0);
+  u += 0.06 * u * (1.0 - dot(u, u));
+  u = mat2(cos(w), sin(w), -sin(w), cos(w)) * u;
+  if (dot(u, u) < 0.01) u += 0.1 * vec2(vnoise(pos * 7.0 + uSeedF) - 0.5, vnoise(pos * 7.0 + 40.0 + uSeedF) - 0.5);
+  u *= smoothstep(0.0, 0.1, oTrail.x) * 0.1 + 0.9;
+  float ring = (distance(pos, uPulse.xy) - uPulse.z) / 0.03;
+  float heat = max(texelFetch(tOsc, p, 0).z * 0.97, uPulse.w * exp(-ring * ring));
+  oOsc = vec4(u, heat, 1.0);
+}
+`.replace('void main() {', 'in vec2 vUv;\nvec2 vUv0() { return vUv; }\nvoid main() {');
+
+const lightShader = /* glsl */ `
+${common}
+in vec2 vUv;
+out vec4 o;
+uniform sampler2D tSurface, tOcc;
+uniform vec3 uSunDir;
+void main() {
+  float y = texture(tSurface, vUv).x + 0.004;
+  float vis = 1.0;
+  float len = max(length(uSunDir.xz), 1e-3);
+  for (int i = 1; i <= 36; i++) {
+    float t = 0.9 * pow(float(i) / 36.0, 1.6);
+    vec2 q = vUv + uSunDir.xz / len * t * 0.5;
+    if (q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0 || length(q * 2.0 - 1.0) > 0.99) break;
+    float ray = y + uSunDir.y / len * t;
+    if (ray > 0.35) break;
+    vis = min(vis, 0.5 + (ray - texture(tSurface, q).x) / (0.06 * t + 0.006));
+  }
+  float o1 = texture(tOcc, vUv - uSunDir.xz * 0.02).r;
+  o = vec4(clamp(vis, 0.0, 1.0) * exp(-o1), exp(-0.7 * texture(tOcc, vUv).r), 0.0, 1.0);
+}
+`;
+
+const seedShader = /* glsl */ `
+${common}
+layout(location = 0) out vec4 oS;
+layout(location = 1) out vec4 oA;
+layout(location = 2) out vec4 oB;
+layout(location = 3) out vec4 oC;
+void main() { oS = vec4(0.0); oA = vec4(0.5); oB = vec4(0.5); oC = vec4(0.0); }
+`;
+const seedFields = /* glsl */ `
+${common}
+layout(location = 0) out vec4 oTrail;
+layout(location = 1) out vec4 oEnv;
+layout(location = 2) out vec4 oOsc;
+in vec2 vUv;
+uniform sampler2D tHabitat;
+void main() {
+  oTrail = vec4(0.0);
+  oEnv = vec4(texture(tHabitat, vUv).x * 0.85, 0.0, 0.0, 0.0);
+  oOsc = vec4(vnoise(vUv * 14.0) - 0.5, vnoise(vUv * 14.0 + 50.0) - 0.5, 0.0, 1.0);
+}
+`;
+
+type Uniforms = Record<string, THREE.IUniform>;
+const pack = (count: number): THREE.Vector4[] => Array.from({ length: count }, () => new THREE.Vector4());
+
+export class Sim {
+  readonly side: number;
+  readonly grid: number;
+  readonly warm = new THREE.Vector4(0, 0, 0.17, 0);
+  readonly pulse = new THREE.Vector4(0, 0, 9, 0);
+  readonly gather = pack(GATHER);
+  readonly drop = pack(DROP);
+  readonly graze = Array.from({ length: GRAZE }, () => new THREE.Vector3(9, 9, 0));
+  readonly blight: number[] = Array.from({ length: BINS }, () => 0);
+  readonly occluders: THREE.Points;
+  steps = 0;
+
+  private readonly spawn = pack(SPAWN);
+  private readonly spawnA = pack(SPAWN);
+  private readonly spawnB = pack(SPAWN);
+  private queue: (Spawn & { left: number })[] = [];
+  private agents: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
+  private fields: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
+  private readonly deposit: THREE.WebGLRenderTarget;
+  private readonly lightTarget: THREE.WebGLRenderTarget;
+  private readonly occTarget: THREE.WebGLRenderTarget;
+  private readonly occScene = new THREE.Scene();
+  private readonly camera = new THREE.Camera();
+  private readonly quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+  private readonly points: THREE.Points;
+  private readonly agentMaterial: THREE.RawShaderMaterial;
+  private readonly depositMaterial: THREE.RawShaderMaterial;
+  private readonly fieldMaterial: THREE.RawShaderMaterial;
+  private readonly lightMaterial: THREE.RawShaderMaterial;
+  private readonly half: boolean;
+  private reading = false;
+
+  constructor(
+    private readonly renderer: THREE.WebGLRenderer,
+    terrain: Terrain,
+    sunDir: THREE.Vector3,
+    { side, grid, full }: { side: number; grid: number; full: boolean },
+  ) {
+    this.side = side;
+    this.grid = grid;
+    this.half = !full;
+    const target = (size: number, count: number, type: THREE.TextureDataType, filter: THREE.MagnificationTextureFilter) =>
+      new THREE.WebGLRenderTarget(size, size, { count, type, minFilter: filter, magFilter: filter, depthBuffer: false });
+    const agents = () => target(side, 4, full ? THREE.FloatType : THREE.HalfFloatType, THREE.NearestFilter);
+    const fields = () => target(grid, 3, THREE.HalfFloatType, THREE.LinearFilter);
+    this.agents = [agents(), agents()];
+    this.fields = [fields(), fields()];
+    this.deposit = target(grid, 2, THREE.HalfFloatType, THREE.NearestFilter);
+    this.lightTarget = target(256, 1, THREE.HalfFloatType, THREE.LinearFilter);
+    this.occTarget = target(256, 1, THREE.HalfFloatType, THREE.LinearFilter);
+
+    const none = { value: null };
+    const make = (fragmentShader: string, uniforms: Uniforms, vertexShader = quadVertex, extra: Partial<THREE.ShaderMaterialParameters> = {}) =>
+      new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader, fragmentShader, uniforms, depthTest: false, depthWrite: false, ...extra });
+    const tSurface = { value: terrain.surfaceTexture };
+    const tHabitat = { value: terrain.habitatTexture };
+    const tLight = { value: this.lightTarget.texture };
+    this.agentMaterial = make(agentShader, {
+      tS: { ...none }, tA: { ...none }, tB: { ...none }, tC: { ...none }, tTrail: { ...none }, tEnv: { ...none },
+      tSurface, tHabitat, tLight,
+      uXor: { value: new THREE.Vector2() }, uSeed: { value: 1 }, uTexel: { value: 2 / 1024 },
+      uWarm: { value: this.warm }, uPulse: { value: this.pulse }, uDay: { value: 1 },
+      uGather: { value: this.gather }, uSpawn: { value: this.spawn }, uSpawnA: { value: this.spawnA }, uSpawnB: { value: this.spawnB },
+      uGraze: { value: this.graze }, uBlight: { value: this.blight },
+    });
+    this.depositMaterial = make(depositFragment, {
+      tS: { ...none }, tB: { ...none }, tC: { ...none }, tEnv: { ...none }, tHabitat, uWarm: { value: this.warm }, uSide: { value: side },
+    }, depositVertex, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor, transparent: true });
+    this.fieldMaterial = make(fieldShader, {
+      tTrail: { ...none }, tEnv: { ...none }, tOsc: { ...none }, tD0: { value: this.deposit.textures[0] }, tD1: { value: this.deposit.textures[1] },
+      tHabitat, uSeedF: { value: Math.random() * 100 }, uWarm: { value: this.warm }, uPulse: { value: this.pulse }, uDrop: { value: this.drop },
+    });
+    this.lightMaterial = make(lightShader, { tSurface, tOcc: { value: this.occTarget.texture }, uSunDir: { value: sunDir } });
+
+    const slots = new THREE.BufferGeometry();
+    slots.setAttribute('position', new THREE.BufferAttribute(new Float32Array(side * side * 3), 3));
+    this.points = new THREE.Points(slots, this.depositMaterial);
+    this.points.frustumCulled = this.quad.frustumCulled = false;
+
+    // Fruiting bodies seen from above, as soft blots, so that they cast some shade.
+    const occ = new THREE.BufferGeometry();
+    occ.setAttribute('position', new THREE.BufferAttribute(new Float32Array(1024 * 3), 3));
+    this.occluders = new THREE.Points(occ, make(
+      'precision highp float; in float vA; out vec4 o; void main() { float d = length(gl_PointCoord - 0.5) * 2.0; o = vec4(vA * smoothstep(1.0, 0.0, d)); }',
+      {},
+      'precision highp float; in vec3 position; out float vA; void main() { vA = position.z > 0.0 ? 0.9 : 0.0; gl_PointSize = 256.0 * position.z; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      { blending: THREE.AdditiveBlending, transparent: true },
+    ));
+    this.occluders.frustumCulled = false;
+    this.occScene.add(this.occluders);
+
+    for (const t of this.agents) this.pass(make(seedShader, {}), t);
+    for (const t of this.fields) this.pass(make(seedFields, { tHabitat }), t);
+    this.light();
+  }
+
+  get trail(): THREE.Texture { return this.fields[0].textures[0]!; }
+  get env(): THREE.Texture { return this.fields[0].textures[1]!; }
+  get osc(): THREE.Texture { return this.fields[0].textures[2]!; }
+  get lightMap(): THREE.Texture { return this.lightTarget.texture; }
+  set day(v: number) { this.agentMaterial.uniforms.uDay!.value = v; }
+
+  /** Agents appear in empty slots over the next few steps. */
+  sow(spawn: Spawn, steps = 12): void {
+    this.queue.push({ ...spawn, left: steps });
+  }
+
+  private pass(material: THREE.Material, target: THREE.WebGLRenderTarget): void {
+    this.quad.material = material;
+    this.renderer.setRenderTarget(target);
+    this.renderer.render(this.quad, this.camera);
+  }
+
+  light(): void {
+    this.renderer.setRenderTarget(this.occTarget);
+    this.renderer.clear();
+    this.renderer.render(this.occScene, this.camera);
+    this.pass(this.lightMaterial, this.lightTarget);
+  }
+
+  step(): void {
+    this.steps++;
+    for (let k = 0; k < SPAWN; k++) {
+      const s = this.queue[k];
+      this.spawn[k]!.set(s?.x ?? 0, s?.z ?? 0, s?.r ?? 0, s?.chance ?? 0);
+      if (s === undefined) continue;
+      const g = s.genome;
+      this.spawnA[k]!.set(g.sensorAngle, g.turn, g.reach, g.speed);
+      this.spawnB[k]!.set(g.tag, g.aggression, g.appetite, g.patience);
+      s.left--;
+    }
+    this.queue = this.queue.filter((s) => s.left > 0);
+
+    const [a, b] = this.agents;
+    const [f, g] = this.fields;
+    const u = this.agentMaterial.uniforms;
+    u.tS!.value = a.textures[0]; u.tA!.value = a.textures[1]; u.tB!.value = a.textures[2]; u.tC!.value = a.textures[3];
+    u.tTrail!.value = f.textures[0]; u.tEnv!.value = f.textures[1];
+    const mask = this.side * this.side - 1;
+    const x = 1 + Math.floor(Math.random() * mask);
+    (u.uXor!.value as THREE.Vector2).set(x % this.side, Math.floor(x / this.side));
+    u.uSeed!.value = Math.floor(Math.random() * 0x7fffffff);
+    this.pass(this.agentMaterial, b);
+
+    const d = this.depositMaterial.uniforms;
+    d.tS!.value = b.textures[0]; d.tB!.value = b.textures[2]; d.tC!.value = b.textures[3]; d.tEnv!.value = f.textures[1];
+    this.renderer.setRenderTarget(this.deposit);
+    this.renderer.clear();
+    this.renderer.render(this.points, this.camera);
+
+    const w = this.fieldMaterial.uniforms;
+    w.tTrail!.value = f.textures[0]; w.tEnv!.value = f.textures[1]; w.tOsc!.value = f.textures[2];
+    this.pass(this.fieldMaterial, g);
+    this.agents = [b, a];
+    this.fields = [g, f];
+    for (const drop of this.drop) drop.w = 0;
+  }
+
+  /** A sample of the living, or null while the last one is still on its way. */
+  async sample(): Promise<{ agents: Agent[]; share: number } | null> {
+    if (this.reading) return null;
+    this.reading = true;
+    try {
+      const target = this.agents[0];
+      const parts = await Promise.all(
+        [0, 1, 2, 3].map(async (index) => {
+          const size = SAMPLE * SAMPLE * 4;
+          const raw = this.half ? new Uint16Array(size) : new Float32Array(size);
+          await this.renderer.readRenderTargetPixelsAsync(target, 0, 0, SAMPLE, SAMPLE, raw, undefined, index);
+          return raw instanceof Uint16Array ? Float32Array.from(raw, (v) => THREE.DataUtils.fromHalfFloat(v)) : raw;
+        }),
+      );
+      const [s, a, b, c] = parts as [Float32Array, Float32Array, Float32Array, Float32Array];
+      const agents: Agent[] = [];
+      for (let i = 0; i < s.length; i += 4) {
+        if (s[i + 3]! <= 0) continue;
+        agents.push({
+          x: s[i]!, z: s[i + 1]!, energy: s[i + 3]!,
+          sensorAngle: a[i]!, turn: a[i + 1]!, reach: a[i + 2]!, speed: a[i + 3]!,
+          tag: b[i]!, aggression: b[i + 1]!, appetite: b[i + 2]!, patience: b[i + 3]!,
+          generation: c[i]!, hunger: c[i + 2]!,
+        });
+      }
+      return { agents, share: agents.length / (SAMPLE * SAMPLE) };
+    } finally {
+      this.reading = false;
+    }
+  }
+}

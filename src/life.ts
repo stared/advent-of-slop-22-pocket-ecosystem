@@ -1,0 +1,258 @@
+import { type Agent, BINS, GATHER, GRAZE, type Sim, DROP } from './sim';
+import { type Genome, TAU, genus } from './strains';
+import { type Terrain, WATER } from './terrain';
+
+/** A fruiting body cluster: sporangia of one strain, from the first pale bulge to the empty stalks. */
+export type Fruiting = {
+  genome: Genome;
+  genus: number;
+  x: number;
+  z: number;
+  age: number;
+  burst: boolean;
+  heads: { x: number; y: number; z: number; size: number; turn: number; lean: number; delay: number }[];
+};
+export type Springtail = { x: number; z: number; y: number; heading: number; walk: number; hop: number; hx: number; hz: number; meal: number; cargo: Genome | null };
+export type Spore = { x: number; y: number; z: number; tx: number; tz: number; age: number; life: number; genome: Genome; fertile: boolean; seed: number };
+
+export const RIPE = 620;
+export const BURST = 1150;
+export const GONE = 1750;
+const HEADS = [16, 20, 26, 9, 30, 24, 34, 22];
+const between = (a: number, b: number): number => a + Math.random() * (b - a);
+const near = (a: number, b: number): number => Math.cos(a - b);
+const genes = ['sensorAngle', 'turn', 'reach', 'speed', 'aggression', 'appetite', 'patience'] as const;
+
+export const randomGenome = (tag: number): Genome => ({
+  sensorAngle: between(0.1, 0.6), turn: between(0.2, 0.8), reach: between(0.15, 0.75), speed: between(0.25, 0.75),
+  tag: ((tag % TAU) + TAU) % TAU, aggression: between(0, 0.5), appetite: between(0.3, 0.8), patience: between(0.2, 0.8),
+});
+
+/** Spores hatch into amoebae, which mate in pairs: each gene comes from one parent or the other. */
+const mate = (a: Genome, b: Genome): Genome => {
+  const child = { ...a };
+  for (const g of genes) if (Math.random() < 0.5) child[g] = b[g];
+  return child;
+};
+
+export class Life {
+  readonly fruitings: Fruiting[] = [];
+  readonly springtails: Springtail[] = [];
+  readonly spores: Spore[] = [];
+  readonly history: Float32Array[] = [];
+  agents: Agent[] = [];
+  share = 0;
+  generation = 0;
+  onEvent: (kind: 'fruit' | 'burst' | 'land', tag: number, x: number) => void = () => {};
+  private bank: Genome[] = [];
+  private gathers: { x: number; z: number; tag: number; left: number }[] = [];
+  private nextDrop = 300;
+
+  constructor(private readonly sim: Sim, private readonly terrain: Terrain) {
+    // The first inoculum: eight strains, one of each colour, around the dish.
+    for (let k = 0; k < 8; k++) {
+      const [x, z] = this.land((k / 8) * TAU + 0.3, k % 2 === 0 ? 0.72 : 0.36);
+      const genome = randomGenome((k / 8) * TAU * 3 + 0.02);
+      this.sim.sow({ x, z, r: 0.05, chance: 0.0011, genome }, 12);
+      this.bank.push(genome);
+    }
+    for (let k = 0; k < GRAZE - 2; k++) {
+      const [x, z] = this.land(Math.random() * TAU, between(0.1, 0.85));
+      this.springtails.push({ x, z, y: 0, heading: Math.random() * TAU, walk: Math.random() * 100, hop: 0, hx: x, hz: z, meal: 0, cargo: null });
+    }
+  }
+
+  private land(angle = Math.random() * TAU, radius = Math.sqrt(Math.random()) * 0.88): [number, number] {
+    for (let k = 0; k < 40; k++) {
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      if (!this.terrain.isWater(x, z)) return [x, z];
+      angle += 0.2;
+    }
+    return [0, 0];
+  }
+
+  /** Slots are finite, so a wanted number of newborns is a chance per empty slot. */
+  private germinate(genome: Genome, x: number, z: number, wanted: number): void {
+    const empty = Math.max(1000, (1 - this.share) * this.sim.side ** 2);
+    this.sim.sow({ x, z, r: 0.014, chance: Math.min(0.05, wanted / empty / 10), genome }, 10);
+  }
+
+  /** Reads the population every so often: strains, history, and where to fruit. */
+  observe(agents: Agent[], share: number): void {
+    this.agents = agents;
+    this.share = share;
+    const bins = new Float32Array(48);
+    let generation = 0;
+    for (const a of agents) {
+      bins[Math.floor((a.tag / TAU) * 48) % 48]! += 1;
+      generation += a.generation;
+    }
+    const n = Math.max(1, agents.length);
+    this.generation = generation / n;
+    for (let k = 0; k < 48; k++) bins[k]! /= n;
+    this.history.push(bins);
+    if (this.history.length > 600) this.history.shift();
+    // A parasite follows whoever is most common, and the rare are left alone.
+    for (let k = 0; k < BINS; k++) {
+      let near = 0;
+      for (let d = -1; d < 4; d++) near += bins[(k * 3 + d + 48) % 48]!;
+      const target = Math.max(0, near - 0.2) * 1.6;
+      this.sim.blight[k]! += (target - this.sim.blight[k]!) * 0.04;
+    }
+
+    const young = this.fruitings.filter((f) => f.age < RIPE).length;
+    if (young < 5 && this.fruitings.length < 26) {
+      const hungry = agents.filter((a) => a.hunger > 0.55 && Math.hypot(a.x, a.z) < 0.9);
+      for (let tries = 0; tries < 12 && hungry.length > 0; tries++) {
+        const a = hungry[Math.floor(Math.random() * hungry.length)]!;
+        const kin = hungry.filter((b) => Math.hypot(a.x - b.x, a.z - b.z) < 0.11 && near(a.tag, b.tag) > 0.8);
+        if (kin.length < 6 || this.fruitings.some((f) => Math.hypot(f.x - a.x, f.z - a.z) < 0.16)) continue;
+        this.fruit(a, kin);
+        break;
+      }
+    }
+    // A wind-blown stranger, when the dish has grown too uniform or too empty.
+    const diversity = 1 / bins.reduce((s, v) => s + v * v, 1e-6);
+    if (this.spores.length < 200 && (Math.random() < 0.012 || (diversity < 3.5 && Math.random() < 0.08) || (share < 0.05 && Math.random() < 0.5))) {
+      const genome = Math.random() < 0.5 ? randomGenome(Math.random() * TAU) : { ...this.bank[Math.floor(Math.random() * this.bank.length)]! };
+      const [tx, tz] = this.land();
+      this.spores.push({ x: -1.1, y: 0.7, z: between(-0.6, 0.6), tx, tz, age: 0, life: 260, genome, fertile: true, seed: Math.random() * 9 });
+    }
+  }
+
+  private fruit(a: Agent, kin: Agent[]): void {
+    let x = 0;
+    let z = 0;
+    for (const k of kin) {
+      x += k.x / kin.length;
+      z += k.z / kin.length;
+    }
+    if (this.terrain.isWater(x, z)) return;
+    const kind = genus(a.tag);
+    const heads: Fruiting['heads'] = [];
+    const count = HEADS[kind]!;
+    for (let k = 0; heads.length < count && k < count * 6; k++) {
+      const r = 0.058 * Math.sqrt(Math.random());
+      const an = Math.random() * TAU;
+      const hx = x + Math.cos(an) * r;
+      const hz = z + Math.sin(an) * r;
+      const gap = kind === 3 ? 0.017 : 0.0075;
+      if (Math.hypot(hx, hz) > 0.95 || this.terrain.isWater(hx, hz)) continue;
+      if (heads.some((h) => Math.hypot(h.x - hx, h.z - hz) < gap)) continue;
+      heads.push({ x: hx, z: hz, y: this.terrain.height(hx, hz), size: between(0.7, 1.15) * (1.1 - r * 5), turn: Math.atan2(hz - z, hx - x), lean: r * 4 + between(0, 0.12), delay: between(0, 180) });
+    }
+    if (heads.length < 4) return;
+    this.fruitings.push({ genome: { ...a }, genus: kind, x, z, age: 0, burst: false, heads });
+    this.gathers.push({ x, z, tag: a.tag, left: 300 });
+    this.onEvent('fruit', a.tag, x);
+  }
+
+  private burst(f: Fruiting): void {
+    f.burst = true;
+    this.bank.push(f.genome);
+    if (this.bank.length > 14) this.bank.shift();
+    for (let k = 0; k < 70 && this.spores.length < 900; k++) {
+      const h = f.heads[k % f.heads.length]!;
+      const [tx, tz] = this.land();
+      const fertile = k < 4;
+      const other = this.bank[Math.floor(Math.random() * this.bank.length)]!;
+      this.spores.push({
+        x: h.x + between(-0.01, 0.01), y: h.y + between(0.03, 0.07), z: h.z + between(-0.01, 0.01), tx, tz, age: -k * 1.5,
+        life: between(260, 620), genome: fertile && Math.random() < 0.6 ? mate(f.genome, other) : f.genome, fertile, seed: Math.random() * 99,
+      });
+    }
+    this.onEvent('burst', f.genome.tag, f.x);
+  }
+
+  /** `dt` is in simulation steps. */
+  update(dt: number, warmX: number, warmZ: number, warm: number): void {
+    for (const f of this.fruitings) {
+      f.age += dt * (1 + 1.5 * warm * Math.exp(-((f.x - warmX) ** 2 + (f.z - warmZ) ** 2) / 0.04));
+      if (!f.burst && f.age > BURST) this.burst(f);
+    }
+    for (let k = this.fruitings.length - 1; k >= 0; k--) if (this.fruitings[k]!.age > GONE) this.fruitings.splice(k, 1);
+
+    for (const g of this.gathers) g.left -= dt;
+    this.gathers = this.gathers.filter((g) => g.left > 0).slice(-GATHER);
+    for (let k = 0; k < GATHER; k++) {
+      const g = this.gathers[k];
+      this.sim.gather[k]!.set(g?.x ?? 0, g?.z ?? 0, g?.tag ?? 0, g === undefined ? 0 : 0.13);
+    }
+
+    for (let k = this.spores.length - 1; k >= 0; k--) {
+      const s = this.spores[k]!;
+      s.age += dt;
+      if (s.age < 0) continue;
+      const t = s.age / s.life;
+      const pull = dt * 0.012 * t;
+      s.x += (s.tx - s.x) * pull + dt * 0.0011 * Math.sin(s.age * 0.021 + s.seed) * (1 - t);
+      s.z += (s.tz - s.z) * pull + dt * 0.0011 * Math.cos(s.age * 0.017 + s.seed * 2) * (1 - t);
+      const ground = Math.max(WATER, this.terrain.height(s.x, s.z));
+      const lift = 0.42 * Math.sin(Math.PI * Math.min(1, t) ** 0.7) * (0.5 + 0.5 * Math.abs(Math.sin(s.seed)));
+      s.y += (ground + 0.004 + lift - s.y) * Math.min(1, 0.03 * dt);
+      if (t < 1) continue;
+      if (s.fertile) {
+        this.germinate(s.genome, s.x, s.z, 160);
+        this.onEvent('land', s.genome.tag, s.x);
+      }
+      this.spores.splice(k, 1);
+    }
+
+    this.nextDrop -= dt;
+    if (this.nextDrop < 0) {
+      this.nextDrop = between(160, 420);
+      const [x, z] = this.land();
+      this.sim.drop[Math.floor(Math.random() * DROP)]!.set(x, z, between(0.02, 0.05), 1.3);
+    }
+    this.graze(dt, warmX, warmZ, warm);
+  }
+
+  private graze(dt: number, warmX: number, warmZ: number, warm: number): void {
+    // Springtails live on wall-clock time, or they would blur when time races.
+    const d = Math.min(dt, 2);
+    this.springtails.forEach((s, k) => {
+      if (s.hop > 0) {
+        s.hop = Math.max(0, s.hop - 0.035 * d);
+        s.x += (s.hx - s.x) * 0.09 * d;
+        s.z += (s.hz - s.z) * 0.09 * d;
+      } else {
+        s.walk += d;
+        const moving = s.meal <= 0 && Math.sin(s.walk * 0.03 + k) > -0.3;
+        if (s.meal > 0) s.meal -= d;
+        if (moving) {
+          s.heading += (Math.random() - 0.5) * 0.24 * d;
+          const nx = s.x + Math.cos(s.heading) * 0.0007 * d;
+          const nz = s.z + Math.sin(s.heading) * 0.0007 * d;
+          if (Math.hypot(nx, nz) > 0.93 || this.terrain.isWater(nx, nz)) s.heading += 0.6;
+          else [s.x, s.z] = [nx, nz];
+        }
+        if (this.agents.length > 0 && Math.random() < 0.02 * d) {
+          const a = this.agents[Math.floor(Math.random() * this.agents.length)]!;
+          const l = Math.hypot(a.x - s.x, a.z - s.z);
+          if (l < 0.012 && s.meal <= 0) s.meal = 130;
+          else if (l < 0.3) s.heading += Math.sin(Math.atan2(a.z - s.z, a.x - s.x) - s.heading) * 0.7;
+        }
+        // They carry spores from ripe fruiting bodies on their bristles.
+        if (s.cargo === null) {
+          const f = this.fruitings.find((b) => b.age > RIPE && Math.hypot(b.x - s.x, b.z - s.z) < 0.06);
+          if (f !== undefined) s.cargo = f.genome;
+        } else if (Math.random() < 0.0012 * d) {
+          this.germinate(s.cargo, s.x, s.z, 90);
+          s.cargo = null;
+        }
+        const scare = Math.hypot(s.x - warmX, s.z - warmZ) < 0.05 && warm > 0.4;
+        if (Math.random() < (scare ? 0.12 : 0.0007) * d) {
+          const an = scare ? Math.atan2(s.z - warmZ, s.x - warmX) + between(-0.6, 0.6) : Math.random() * TAU;
+          const hx = s.x + Math.cos(an) * 0.17;
+          const hz = s.z + Math.sin(an) * 0.17;
+          if (Math.hypot(hx, hz) < 0.9 && !this.terrain.isWater(hx, hz)) {
+            Object.assign(s, { hx, hz, hop: 1, heading: an, meal: 0 });
+          }
+        }
+      }
+      s.y = this.terrain.height(s.x, s.z) + 0.16 * Math.sin(Math.PI * s.hop) * (s.hop > 0 ? 1 : 0);
+      this.sim.graze[k]!.set(s.hop > 0 ? 9 : s.x, s.z, 0.013);
+    });
+  }
+}
