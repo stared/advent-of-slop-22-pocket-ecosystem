@@ -39,3 +39,20 @@ dialog button:hover { background: #47583b; }
   .controls { left: max(1.4rem, env(safe-area-inset-left)); right: auto; bottom: 1.7rem; }
   .panel h1 { font-size: 1.35rem; }
 }
+
+.news { position: fixed; top: max(1.1rem, env(safe-area-inset-top)); left: 1.4rem; max-width: min(28rem, 60vw); margin: 0; padding: 0.45rem 0.95rem; font-style: italic; background: #0a120ca6; border-radius: 2rem; opacity: 0; transform: translateY(-0.4rem); transition: opacity 1.2s, transform 1.2s; pointer-events: none; }
+.news.on { opacity: 1; transform: none; }
+.swatch { display: inline-block; width: 0.62em; height: 0.62em; margin-right: 0.45em; border-radius: 50%; }
+.finds { position: fixed; left: 50%; bottom: 1.8rem; display: flex; gap: 0.35rem; margin: 0; padding: 0.35rem 0.8rem; list-style: none; background: #0a120c80; border-radius: 2rem; transform: translateX(-50%); }
+.finds[hidden] { display: none; }
+.finds svg { display: block; width: 1.5rem; height: 1.5rem; fill: #f3efe038; }
+.finds .stalk, .finds .finger { fill: none; stroke: #f3efe038; stroke-width: 1.3; }
+.finds .finger { stroke-width: 3; stroke-linecap: round; }
+.finds .seen svg { fill: currentColor; }
+.finds .seen .stalk { stroke: #cbb98a; }
+.finds .seen .finger { stroke: currentColor; }
+.finds .fresh svg { animation: grow 1.4s cubic-bezier(0.2, 1.4, 0.4, 1); transform-origin: 50% 100%; }
+@keyframes grow { from { transform: scale(0); } }
+@media (max-width: 1000px) { .finds { left: auto; right: 1.4rem; bottom: 4.9rem; transform: none; } }
+@media (max-width: 640px) { .news { top: 2.6rem; max-width: calc(100vw - 2.8rem); } .finds { bottom: auto; top: 6rem; right: 0.7rem; flex-direction: column; padding: 0.7rem 0.35rem; } }
+@media (prefers-reduced-motion: reduce) { .news, .river, .river span { transition: none; } .finds .fresh svg { animation: none; } }

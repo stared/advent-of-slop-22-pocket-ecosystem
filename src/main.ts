@@ -169,6 +169,10 @@ const start = (): void => {
   const notes = document.querySelector<HTMLDialogElement>('#notes')!;
   document.querySelector('#open-notes')!.addEventListener('click', () => notes.showModal());
   notes.addEventListener('click', (e) => { if (e.target === notes) notes.close(); });
+  life.onNews = (text, tag) => panel.news(text, tag);
+  panel.onFind = (k) => {
+    for (const [i, up] of [0, 2, 4].entries()) setTimeout(() => sound.note((((k + up) % 8) / 8) * 6.283, 0, 0.8, 1), i * 140);
+  };
   life.onEvent = (kind, tag, x) => sound.note(tag, x, kind === 'burst' ? 0.9 : 0.45, kind === 'burst' ? 1 : kind === 'land' ? 0 : -1);
 
   // Sun: a day lasts about three minutes at rest.
@@ -233,9 +237,9 @@ const start = (): void => {
   let nextVisit = 24;
   let wandering = 0;
   const wander = (dt: number): void => {
-    const alone = !calm && over === null && !turning && clock - lastTouch > 4;
+    const alone = !calm && !turning && clock - lastTouch > 4 && (over === null || opening > 0);
     if (!alone) nextVisit = Math.max(nextVisit, clock + 20);
-    wandering += ((alone && clock > nextVisit - 16 ? 1 : 0) - wandering) * (1 - Math.exp(-dt * 2));
+    wandering += ((alone && (clock > nextVisit - 16 || opening > 0) ? 1 : 0) - wandering) * (1 - Math.exp(-dt * 2));
     if (!alone) return;
     goal.turn += dt * 0.025;
     if (clock < nextVisit) return;
@@ -302,7 +306,8 @@ const start = (): void => {
       sim.warm.y = over.z;
       (world.shared.uWarmPos!.value as THREE.Vector3).copy(over);
     }
-    owed += dt * 60 * (1 + (most - 1) * haste);
+    if (opening > 0) opening = Math.max(0, opening - dt / 14);
+    owed += dt * 60 * (1 + (most - 1) * Math.max(haste, opening > 0 ? 0.28 : 0));
     const steps = Math.min(most, Math.floor(owed));
     owed = Math.min(1, owed - steps);
     if (steps > 0) advance(steps);
@@ -319,7 +324,9 @@ const start = (): void => {
     (['turn', 'tilt', 'far', 'x', 'z'] as const).forEach((k, i) => (view[k] = goal[k] = shot[i]!));
     lastTouch = 1e9;
   }
-  const age = Number(params.get('age') ?? 700);
+  const age = Number(params.get('age') ?? 260);
+  // The opening: close to one young plasmodium, then slowly back while the first networks spread.
+  let opening = shot === undefined && !params.has('age') ? 1 : 0;
   const grow = async (): Promise<void> => {
     while (sim.steps < age) {
       for (let k = 0; k < 24; k += 4) {
@@ -329,6 +336,12 @@ const start = (): void => {
       const s = await sim.sample();
       if (s !== null) life.observe(s.agents, s.share);
     }
+    if (opening > 0 && !calm) {
+      const first = life.agents.reduce((best, a) => (Math.hypot(a.x, a.z) < Math.hypot(best.x, best.z) ? a : best), life.agents[0]!);
+      Object.assign(view, { x: first.x, z: first.z, far: 0.5, tilt: 0.5, turn: 0.05 });
+      wandering = 1;
+      nextVisit = 30;
+    }
     shine();
     panel.draw(life);
     previous = performance.now();
@@ -336,7 +349,7 @@ const start = (): void => {
     requestAnimationFrame(frame);
   };
   void grow();
-  if (params.has('debug')) Object.assign(window, { jar: { sim, life, view, goal, stats: () => ({ scale, most, slow, steps: sim.steps }) } });
+  if (params.has('debug')) Object.assign(window, { jar: { sim, life, view, goal, screen: (x: number, z: number) => { const v = new THREE.Vector3(x, terrain.height(x, z), z).project(camera); return [((v.x + 1) / 2) * innerWidth, ((1 - v.y) / 2) * innerHeight]; }, stats: () => ({ scale, most, slow, steps: sim.steps }) } });
 };
 
 try {

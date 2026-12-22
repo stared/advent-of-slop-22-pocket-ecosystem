@@ -35,7 +35,7 @@ export class Post {
       uniform float uNear, uFar, uFocus, uAperture, uMist;
       uniform vec3 uFog;
       float z(vec2 uv) { float d = texture(tDepth, uv).r; return uNear * uFar / (uFar - d * (uFar - uNear)); }
-      float coc(float d) { return clamp(abs(1.0 - uFocus / d) * uAperture - 0.0006, 0.0, 0.011); }
+      float coc(float d) { return clamp(abs(1.0 - uFocus / d) * uAperture - 0.0006, 0.0, 0.0085); }
       void main() {
         float d0 = z(vUv), c0 = coc(d0);
         vec3 sum = texture(tColor, vUv).rgb;

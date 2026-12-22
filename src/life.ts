@@ -1,5 +1,5 @@
 import { type Agent, BINS, GATHER, GRAZE, type Sim, DROP } from './sim';
-import { type Genome, TAU, genus } from './strains';
+import { GENERA, type Genome, TAU, genus } from './strains';
 import { type Terrain, WATER } from './terrain';
 
 /** A fruiting body cluster: sporangia of one strain, from the first pale bulge to the empty stalks. */
@@ -46,11 +46,19 @@ export class Life {
   /** Mean and spread of speed, aggression, appetite and reach in the patch now. */
   readonly mean: [number, number, number, number] = [0.5, 0.25, 0.5, 0.4];
   readonly spread: [number, number, number, number] = [0.2, 0.2, 0.2, 0.2];
+  /** What changed in the patch, in a sentence. */
+  onNews: (text: string, tag: number) => void = () => {};
   onEvent: (kind: 'fruit' | 'burst' | 'land', tag: number, x: number) => void = () => {};
   private bank: Genome[] = [];
   private gathers: { x: number; z: number; tag: number; left: number }[] = [];
   private nextDrop = 300;
   private seen = 0;
+  private readonly held = new Float32Array(8).fill(0.125);
+  private readonly gone = new Array<boolean>(8).fill(false);
+  private leader = -1;
+  private quiet = 40;
+  private hunting = false;
+  private fast = false;
   private stride = 1;
 
   constructor(private readonly sim: Sim, private readonly terrain: Terrain) {
@@ -116,6 +124,7 @@ export class Life {
       this.history.length = 360;
       this.stride *= 2;
     }
+    this.chronicle(agents, n);
     // A parasite follows whoever is most common, and the rare are left alone.
     for (let k = 0; k < BINS; k++) {
       let near = 0;
@@ -141,6 +150,47 @@ export class Life {
       const genome = Math.random() < 0.5 ? randomGenome(Math.random() * TAU) : { ...this.bank[Math.floor(Math.random() * this.bank.length)]! };
       const [tx, tz] = this.land();
       this.spores.push({ x: -1.1, y: 0.7, z: between(-0.6, 0.6), tx, tz, age: 0, life: 260, genome, fertile: true, seed: Math.random() * 9 });
+    }
+  }
+
+  private chronicle(agents: Agent[], n: number): void {
+    const now = new Float32Array(8);
+    for (const a of agents) now[genus(a.tag)]! += 1 / n;
+    for (let k = 0; k < 8; k++) this.held[k]! += (now[k]! - this.held[k]!) * 0.08;
+    if (--this.quiet > 0) return;
+    const say = (text: string, k: number): void => {
+      this.quiet = 45;
+      this.onNews(text, (k / 8) * TAU);
+    };
+    for (let k = 0; k < 8; k++) {
+      const share = this.held[k]!;
+      if (!this.gone[k] && share < 0.004) {
+        this.gone[k] = true;
+        return say(`${GENERA[k]} has died out. Its spores may still be drifting.`, k);
+      }
+      if (this.gone[k] && share > 0.03) {
+        this.gone[k] = false;
+        return say(`${GENERA[k]} is back, grown from a spore.`, k);
+      }
+    }
+    const lead = this.held.indexOf(Math.max(...this.held));
+    if (lead !== this.leader && this.held[lead]! > 0.26) {
+      const before = this.leader;
+      this.leader = lead;
+      return say(before < 0 ? `${GENERA[lead]} has taken the lead.` : `${GENERA[lead]} has overtaken ${GENERA[before]}.`, lead);
+    }
+    const [speed, aggression] = this.mean;
+    if (!this.hunting && aggression > 0.42) {
+      this.hunting = true;
+      return say('Hunters are winning. Look for thorns.', lead);
+    }
+    if (this.hunting && aggression < 0.28) {
+      this.hunting = false;
+      return say('Peace pays again: with less to hunt, thorns are a waste.', lead);
+    }
+    if (!this.fast && speed > 0.75) {
+      this.fast = true;
+      say('Generation by generation, slime here has grown quicker.', lead);
     }
   }
 
