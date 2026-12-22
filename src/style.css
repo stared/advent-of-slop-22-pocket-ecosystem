@@ -49,7 +49,7 @@ dialog button:hover { background: #47583b; }
 .panel, .controls, .kinds { transition: opacity 1.4s; }
 @media (prefers-reduced-motion: no-preference) { .river { transition: height 0.5s, opacity 1.4s; } }
 /* Nobody has moved for a while: only the moss is left. */
-.watching :is(.panel, .controls, .kinds):not(:focus-within) { opacity: 0; pointer-events: none; }
+.watching :is(.panel, .controls, .kinds):not(:has(:focus-visible)) { opacity: 0; pointer-events: none; }
 .watching .river { opacity: 0.35; }
 
 canvas#jar { opacity: 0; transition: opacity 2.5s; }
@@ -74,4 +74,4 @@ canvas#jar { opacity: 0; transition: opacity 2.5s; }
 .kinds::before { content: ''; position: absolute; inset: -2rem -2rem -2rem -1.5rem; z-index: -1; background: radial-gradient(closest-side, #0a120c8c, #0a120c00); }
 .kinds i { height: 5px; border-radius: 2px; box-shadow: 0 0 4px #0008; transition: width 2s; }
 .kinds .gone { opacity: 0.4; }
-@media (max-width: 640px), (max-height: 480px) { .kinds span { display: none; } .kinds button { padding: 0.4rem 0; } .kinds i { height: 6px; border-radius: 3px; zoom: 0.6; } }
+@media (max-width: 640px), (max-height: 480px) { .kinds span { display: none; } .kinds button { min-width: 44px; min-height: 26px; align-content: center; padding: 0; } .kinds i { height: 6px; border-radius: 3px; zoom: 0.6; } }

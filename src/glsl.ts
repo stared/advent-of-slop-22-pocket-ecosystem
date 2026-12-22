@@ -2,6 +2,18 @@ import { PALETTE } from './strains';
 
 const stops = PALETTE.map(([r, g, b]) => `vec3(${[r, g, b].map((v) => (v ** 2.2).toFixed(4)).join(',')})`).join(',');
 
+/** How many times faster time runs in the bubble, and how fast around it. */
+export const RUSH = 8;
+export const STILL = 0.12;
+export const flow = /* glsl */ `
+/** Where time runs, and how fast, 0..1 of a step: in the bubble at full speed. Outside, the more steps there are, the smaller each is. */
+uniform vec4 uBubble; // xz, radius, strength
+float flowAt(vec2 p) {
+  float outside = (1.0 - ${(1 - STILL).toFixed(3)} * uBubble.w) / (1.0 + ${(RUSH - 1).toFixed(1)} * uBubble.w);
+  return mix(outside, 1.0, smoothstep(uBubble.z * 1.06, uBubble.z * 0.9, distance(p, uBubble.xy)));
+}
+`;
+
 /** Shared by every shader: precision, noise and the colour of a strain. */
 export const common = /* glsl */ `
 precision highp float;
@@ -19,13 +31,7 @@ vec3 strainColor(float tag) {
 }
 /** The genus a tag belongs to: tags gather around eight places on the circle. */
 int genusOf(float tag) { return int(floor(fract(tag / TAU + 1.0) * 8.0 + 0.5)) % 8; }
-/** Where time runs, and how fast, 0..1 of a step: in a bubble at full speed, outside it nearly stands still. */
-uniform vec4 uBubble; // xz, radius, strength
-float flowAt(vec2 p) {
-  float inside = smoothstep(uBubble.z * 1.06, uBubble.z * 0.9, distance(p, uBubble.xy));
-  return mix(1.0, mix(0.035, 1.0, inside), uBubble.w);
-}
-float hash21(vec2 p) {
+${flow}float hash21(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * 0.1031);
   q += dot(q, q.yzx + 33.33);
   return fract((q.x + q.y) * q.z);

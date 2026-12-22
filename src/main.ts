@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import './style.css';
+import { RUSH } from './glsl';
 import { BURST, Life } from './life';
 import { Post } from './post';
 import { Sim } from './sim';
@@ -14,11 +15,12 @@ const params = new URLSearchParams(location.search);
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const small = Math.min(screen.width, screen.height) < 600 || matchMedia('(pointer: coarse)').matches;
 
-/** Steps of life in a second, and how many times faster they go in the bubble of a held pointer. */
+/** Steps of life in a second. */
 const PACE = 18;
-const RUSH = 8;
 /** How far the bubble reaches in which it does. */
 const BUBBLE = 0.3;
+/** A press shorter than this sows, in milliseconds. */
+const CLICK = 280;
 const LOST = 'pocket-ecosystem-lost';
 const fail = (why = 'This needs WebGL 2 with float textures, which this browser does not offer. Try a recent Chrome, Firefox or Safari.'): void => {
   const note = document.createElement('p');
@@ -155,7 +157,7 @@ const start = (): void => {
   });
   const release = (e: PointerEvent): void => {
     // A short click sows.
-    if (e.type === 'pointerup' && held && touches.size === 1 && performance.now() - pressed.at < 280 && over !== null) {
+    if (e.type === 'pointerup' && held && touches.size === 1 && performance.now() - pressed.at < CLICK && over !== null) {
       const tag = life.plant(over.x, over.z);
       if (tag !== null) {
         sim.pulse.set(over.x, over.z, 0, 1);
@@ -202,9 +204,10 @@ const start = (): void => {
   life.onNews = (text, places) => panel.news(text, places);
   // From the list to the largest colony of a kind.
   panel.onVisit = (k) => {
-    const at = life.colony(k, (x, z) => Math.max(Math.abs(x), Math.abs(z)) < 0.85);
+    const at = life.colony(k, (x, z) => Math.max(Math.abs(x), Math.abs(z)) < 0.85) ?? life.colony(k);
     if (at === null) return panel.news(`There is no ${NAMES[k]} here now. Click the ground to sow what is missing.`);
-    Object.assign(goal, { x: at.x, z: at.z, far: 0.95, tilt: 0.7 });
+    const near = (v: number): number => Math.min(0.75, Math.max(-0.75, v));
+    Object.assign(goal, { x: near(at.x), z: near(at.z), far: 0.95, tilt: 0.7 });
     lastTouch = clock;
     panel.mark([at], 7000);
   };
@@ -259,13 +262,13 @@ const start = (): void => {
 
   let clock = 0;
   /** The bubble is explained once. */
-  let told: number | undefined;
+  let told = false;
   let previous = performance.now();
   let owed = 0;
   let sinceSample = 0;
   let slow = 0;
   /** The patch as it was when time began to race. */
-  let before: ReturnType<typeof life.snapshot> | null = null;
+  let before: typeof life.agents | null = null;
   // A browser may cap the frame rate, to save the battery for one. Then drawing less would only blur.
   let limit = 0.021;
   let mean = 0.016;
@@ -411,12 +414,16 @@ const start = (): void => {
     }
 
     over = turning ? null : pick();
-    const racing = held || spaceHeld;
+    // A click is over before the bubble begins.
+    const racing = (held && performance.now() - pressed.at > CLICK) || spaceHeld;
+    if (racing && haste > 0.5 && !told) {
+      told = true;
+      panel.news('Inside the bubble time runs eight times faster. Outside, it nearly stands still.');
+    }
     if (racing && before === null) {
       const at = over ?? target;
       if (haste < 0.05) sim.bubble.set(at.x, at.z, 0.02, 0);
-      before = life.snapshot(at.x, at.z, BUBBLE);
-      told ??= window.setTimeout(() => (held || spaceHeld) && panel.news('Inside the bubble time runs eight times faster. Outside, it nearly stands still.'), 900);
+      before = life.agents;
     }
     if (!racing && before !== null) {
       const news = haste > 0.75 ? life.since(before, sim.bubble.x, sim.bubble.y, BUBBLE) : null;

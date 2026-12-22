@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { common, quadVertex } from './glsl';
+import { RUSH, STILL, common, flow, quadVertex } from './glsl';
 import type { Genome } from './strains';
 import type { Terrain } from './terrain';
 
@@ -51,7 +51,7 @@ const vec4 WAYS[8] = vec4[8](
 const float SPREAD[8] = float[8](0.0, 0.55, 0.75, 0.10, 0.8, 0.0, 0.0, 0.12);
 
 // Upkeep of each form: thin and flat ones have less to carry.
-const float UPKEEP[8] = float[8](0.72, 0.68, 0.78, 0.5, 0.64, 0.76, 0.7, 0.62);
+const float UPKEEP[8] = float[8](0.72, 0.60, 0.73, 0.53, 0.57, 0.68, 0.7, 0.60);
 
 // Dividing costs the same for the small as for the large, which favours waiting.
 #define DIVIDE 0.075
@@ -175,6 +175,7 @@ void main() {
   h += (r.y - 0.5) * ways.y + 0.16 * (vnoise(p * 11.0 + b.x) - 0.5) + ways.x * (0.7 + 0.6 * vnoise(p * 5.0));
   h = s.z + h * flow;
 
+  bool called = false;
   // Starving kin stream together to build a fruiting body.
   for (int k = 0; k < ${GATHER}; k++) {
     vec4 g = uGather[k];
@@ -182,6 +183,7 @@ void main() {
     vec2 d = g.xy - p;
     float l = length(d);
     if (l < abs(g.w) && dot(tag, vec2(cos(g.z), sin(g.z))) > 0.9) {
+      called = true;
       float want = atan(d.y, d.x);
       h += atan(sin(want - h), cos(want - h)) * (g.w > 0.0 ? 0.45 : 0.3 * smoothstep(0.02, 0.05, l)) * flow;
       if (g.w > 0.0 && l < 0.03 && r.w < 0.04 * flow) energy = 0.0;
@@ -192,7 +194,7 @@ void main() {
   float y0 = texture(tSurface, uv).x;
   float slope = (texture(tSurface, uv + dir * 0.004).x - y0) / 0.008;
   // A fold with nothing to eat falls asleep where it is, and wakes when food comes back.
-  bool asleep = kind == 7 && energy < 0.24 && e.x < 0.3;
+  bool asleep = kind == 7 && !called && energy < 0.24 && e.x < 0.3;
   // Fans advance in surges; coils and nets flow evenly.
   float surge = kind == 1 ? 1.0 + 0.8 * sin(uClock * 0.045 + 9.0 * vnoise(p * 5.0)) : 1.0;
   float speed = asleep ? 0.0 : move.w * mix(0.65, 1.4, a.w) * surge * (1.0 + 0.5 * min(warm, 1.5)) * flow * uTexel;
@@ -239,8 +241,7 @@ in vec3 position;
 uniform sampler2D tS, tA, tB, tC, tEnv, tHabitat;
 uniform vec4 uWarm;
 uniform int uSide;
-uniform vec4 uBubble;
-float flowAt(vec2 p) { return mix(1.0, mix(0.035, 1.0, smoothstep(uBubble.z * 1.06, uBubble.z * 0.9, distance(p, uBubble.xy))), uBubble.w); }
+${flow}
 out vec4 v0;
 out vec4 v1;
 out vec4 v2;
@@ -538,7 +539,8 @@ export class Sim {
     const { x: bx, y: bz, z: r, w } = this.bubble;
     if (w === 0) return 1;
     const t = Math.min(1, Math.max(0, (1.06 * r - Math.hypot(x - bx, z - bz)) / (0.16 * r)));
-    return 1 - w + w * (0.035 + 0.965 * t * t * (3 - 2 * t));
+    const outside = (1 - (1 - STILL) * w) / (1 + (RUSH - 1) * w);
+    return outside + (1 - outside) * t * t * (3 - 2 * t);
   }
 
   /** Agents appear in empty slots over the next few steps. */

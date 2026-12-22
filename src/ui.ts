@@ -76,7 +76,9 @@ export class Panel {
       button.type = 'button';
       button.title = `${name} (${GENERA[k]}). ${HABITS[k]}`;
       button.append(label, bar);
-      for (const kind of ['pointerenter', 'focus']) button.addEventListener(kind, () => (this.picked = k));
+      button.addEventListener('pointerenter', () => (this.picked = k));
+      // A tap also focuses, but nothing would tell when it is over.
+      button.addEventListener('focus', () => button.matches(':focus-visible') && (this.picked = k));
       for (const kind of ['pointerleave', 'blur']) button.addEventListener(kind, () => (this.picked = -1));
       button.addEventListener('click', () => this.onVisit(k));
       find('.kinds').append(button);

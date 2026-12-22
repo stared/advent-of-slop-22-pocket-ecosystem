@@ -44,7 +44,7 @@ const mate = (a: Genome, b: Genome): Genome => {
   return child;
 };
 
-export type Snapshot = { generation: number; genera: number[]; genes: number[] };
+type Summary = { count: number; generation: number; genera: number[]; genes: number[] };
 // Patience is left out: it only ever falls, as sharing food takes away the reward for waiting.
 const DRIFT: [keyof Genome, string, string][] = [
   ['speed', 'quicker', 'slower'], ['aggression', 'fiercer', 'more peaceful'], ['appetite', 'hungrier', 'more sparing'],
@@ -83,6 +83,8 @@ export class Life {
   private leader = -1;
   // The opening is for looking.
   private quiet = performance.now() + 32_000;
+  /** Time that passed outside the bubble since the last look, in steps. */
+  private elapsed = 24;
   private nextSplit = 12;
   private nextRunner = 8;
   /** Single veins on their way to new ground. */
@@ -157,17 +159,17 @@ export class Life {
   }
 
   /** What lives around a place, to compare with later. */
-  snapshot(x: number, z: number, radius: number): Snapshot {
-    const near = this.agents.filter((a) => Math.hypot(a.x - x, a.z - z) < radius);
+  private around(agents: Agent[], x: number, z: number, radius: number): Summary {
+    const near = agents.filter((a) => Math.hypot(a.x - x, a.z - z) < radius);
     const n = Math.max(1, near.length);
     const genera = new Array<number>(8).fill(0);
     for (const a of near) genera[genus(a.tag)]! += 1 / n;
-    return { generation: near.reduce((s, a) => s + a.generation, 0) / n, genera, genes: DRIFT.map(([gene]) => near.reduce((s, a) => s + a[gene], 0) / n) };
+    return { count: near.length, generation: near.reduce((s, a) => s + a.generation, 0) / n, genera, genes: DRIFT.map(([gene]) => near.reduce((s, a) => s + a[gene], 0) / n) };
   }
 
-  /** What time did in the bubble, or null when too little of it has passed. */
-  since(was: Snapshot, x: number, z: number, radius: number): { text: string; places: Place[] } | null {
-    const now = this.snapshot(x, z, radius);
+  /** What time did in the bubble since the patch was as in `then`, or null when too little of it has passed. */
+  since(then: Agent[], x: number, z: number, radius: number): { text: string; places: Place[] } | null {
+    const [was, now] = [this.around(then, x, z, radius), this.around(this.agents, x, z, radius)];
     const passed = Math.round(now.generation - was.generation);
     const change = now.genera.map((v, k) => v - was.genera[k]!);
     const up = change.indexOf(Math.max(...change));
@@ -180,6 +182,7 @@ export class Life {
       const at = this.colony(k, (px, pz) => Math.hypot(px - x, pz - z) < radius);
       return at === null || !this.inView(at.x, at.z) ? [] : [at];
     };
+    if (was.count < 8) return { text: `Time ran ahead inside the bubble. ${NAMES[who]} has moved in.`, places: inside(who) };
     const span = passed >= 2 ? `${passed} generations passed inside the bubble` : 'Time ran ahead inside the bubble';
     if (change[up]! > 0.12 && change[down]! < -0.12) return { text: `${span}. ${NAMES[up]} took ground from ${NAMES[down]}.`, places: [...inside(up), ...inside(down)] };
     if (passed >= 2 && Math.abs(drift.d) > 0.05) return { text: `${span}. Slime there grew ${drift.d > 0 ? drift.more : drift.less}.`, places: [] };
@@ -188,6 +191,9 @@ export class Life {
 
   /** Reads the population every so often: strains, history, and where to fruit. */
   observe(agents: Agent[], share: number): void {
+    // What happens here and there keeps the pace of the patch, not of the bubble.
+    const part = Math.min(1, this.elapsed / 24);
+    this.elapsed = 0;
     this.agents = agents;
     this.share = share;
     const crowd = Math.min(1, Math.max(0, (share - 0.45) / 0.3));
@@ -220,7 +226,7 @@ export class Life {
       let near = 0;
       for (let d = -1; d < 4; d++) near += bins[(k * 3 + d + 48) % 48]!;
       const target = Math.max(0, near - 0.16) * 8;
-      this.sim.blight[k]! += (target - this.sim.blight[k]!) * 0.02;
+      this.sim.blight[k]! += (target - this.sim.blight[k]!) * 0.02 * part;
     }
 
     const young = this.fruitings.filter((f) => f.age < RIPE).length;
@@ -229,17 +235,19 @@ export class Life {
       for (let tries = 0; tries < 12 && hungry.length > 0; tries++) {
         const a = hungry[Math.floor(Math.random() * hungry.length)]!;
         const kin = hungry.filter((b) => Math.hypot(a.x - b.x, a.z - b.z) < 0.11 && near(a.tag, b.tag) > 0.8);
-        if (kin.length < 6 || this.fruitings.some((f) => Math.hypot(f.x - a.x, f.z - a.z) < 0.16)) continue;
+        if (Math.random() > this.sim.flow(a.x, a.z) || kin.length < 6 || this.fruitings.some((f) => Math.hypot(f.x - a.x, f.z - a.z) < 0.16)) continue;
         this.fruit(a, kin);
         break;
       }
     }
-    if (--this.nextRunner < 0) {
+    this.nextRunner -= part;
+    this.nextSplit -= part;
+    if (this.nextRunner < 0) {
       this.nextRunner = between(14, 26);
       this.run(0);
     }
-    if (this.rain > 0.5 && Math.random() < 0.12 && this.spores.length < 600) this.shed(6);
-    if (--this.nextSplit < 0) {
+    if (this.rain > 0.5 && Math.random() < 0.12 * part && this.spores.length < 600) this.shed(6);
+    if (this.nextSplit < 0) {
       this.nextSplit = between(16, 30);
       const k = Math.random() < 0.65 ? 3 : 1;
       if (this.held[k]! > 0.06) {
@@ -249,7 +257,7 @@ export class Life {
     }
     // A wind-blown stranger, when the dish has grown too uniform or too empty.
     const diversity = 1 / bins.reduce((s, v) => s + v * v, 1e-6);
-    if (this.spores.length < 200 && (Math.random() < 0.012 || (this.held.some((v) => v < 0.02) && Math.random() < 0.05) || (diversity < 3.5 && Math.random() < 0.08) || (share < 0.05 && Math.random() < 0.5))) {
+    if (this.spores.length < 200 && Math.random() < part && (Math.random() < 0.012 || (this.held.some((v) => v < 0.02) && Math.random() < 0.05) || (diversity < 3.5 && Math.random() < 0.08) || (share < 0.05 && Math.random() < 0.5))) {
       // Mostly of a kind that is missing here.
       const genome = randomGenome(((Math.random() < 0.8 ? this.held.indexOf(Math.min(...this.held)) : Math.floor(Math.random() * 8)) / 8) * TAU);
       const [tx, tz] = this.land();
@@ -505,6 +513,7 @@ export class Life {
       return !there && !this.terrain.isWater(r.x, r.z);
     });
 
+    this.elapsed += all * flow(9, 9);
     this.nextDrop -= all * flow(9, 9);
     if (this.nextDrop < 0) {
       this.nextDrop = between(160, 420);
