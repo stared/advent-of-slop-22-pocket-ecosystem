@@ -65,6 +65,7 @@ canvas#jar { opacity: 0; transition: opacity 2.5s; }
 .tags > span.on { opacity: 1; }
 .tags > span::before { content: ''; position: absolute; left: -0.5px; bottom: 0; width: 1px; height: var(--stem, 4rem); background: linear-gradient(currentColor, transparent); }
  .tags em { position: absolute; left: -0.9rem; bottom: var(--stem, 4rem); padding: 0.1rem 0.7rem 0.15rem 0.6rem; color: var(--ink); background: #0a120cb8; border-radius: 1rem; }
+.tags .left em { left: auto; right: -0.9rem; }
 
 /* The eight kinds: names, and bars as long as each is common. */
 .kinds { position: fixed; right: max(1.2rem, env(safe-area-inset-right)); top: 50%; display: grid; justify-items: end; transform: translateY(-50%); }

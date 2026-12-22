@@ -12,7 +12,7 @@ uniform sampler2D tTrail, tTraits, tEnv, tOsc, tSurface, tHabitat;
 uniform vec4 uMean, uSpread;
 // The body of each genus: mass that does not show, gain, how flat, height.
 const vec4 BODY[8] = vec4[8](
-  vec4(0.05, 1.0, 0.70, 1.0), vec4(0.02, 1.3, 0.45, 0.62), vec4(0.10, 1.6, 0.85, 0.7), vec4(0.12, 0.9, 0.62, 2.3),
+  vec4(0.05, 1.0, 0.70, 1.0), vec4(0.02, 1.3, 0.45, 0.62), vec4(0.10, 1.6, 0.85, 0.7), vec4(0.12, 0.9, 0.62, 1.9),
   vec4(0.10, 1.7, 0.95, 0.95), vec4(0.10, 1.2, 0.75, 1.25), vec4(0.08, 1.3, 0.8, 0.9), vec4(0.05, 1.0, 0.6, 1.35));
 /** Of what lives here, how much is of one kind: strangers leave a furrow between them. */
 float oneKind(vec4 t) {
@@ -297,7 +297,7 @@ void main() {
   int mine = genusOf(atan(tr.z, tr.y));
   if (uLit.z > 0.0 && (mine == int(uLit.x) || mine == int(uLit.y))) col += (hue + 0.06) * cover * uLit.z * (0.12 + 0.9 * pow(1.0 - max(dot(n, v), 0.0), 2.0));
   // Where strangers meet both sides die back, and the front froths: bubbles swell, crowd and burst.
-  float clash = smoothstep(0.02, 0.12, T) * (1.0 - oneKind(tr)) * smoothstep(1.9, 0.9, away) * smoothstep(0.35, 0.65, tilt.y);
+  float clash = smoothstep(0.3, 0.9, tr.x) * (1.0 - oneKind(tr)) * smoothstep(1.9, 0.9, away) * smoothstep(0.35, 0.65, tilt.y);
   if (clash > 0.01) {
     for (int layer = 0; layer < 2; layer++) {
       vec2 cp = vP.xz * (layer == 0 ? 95.0 : 190.0) + float(layer) * 7.3, ci = floor(cp);
@@ -312,7 +312,7 @@ void main() {
         if (r > 1.0 || size < 0.05) continue;
         vec3 bn = normalize(vec3(d.x, sqrt(1.0 - r) + 0.15, d.y));
         float skin = pow(r, 2.5);
-        vec3 foam = mix(col * 1.15, (hue * 0.35 + vec3(0.62, 0.56, 0.42)) * (sun * 0.75 + ambient(bn) * ao), 0.18 + 0.6 * skin);
+        vec3 foam = mix(col * 1.2, (strainColor(atan(tr.z, tr.y)) * 0.7 + vec3(0.2, 0.17, 0.12)) * (sun * 0.75 + ambient(bn) * ao), 0.18 + 0.6 * skin);
         foam += sun * ggx(bn, v, uSunDir, 0.16) * 1.4 + surroundings(reflect(-v, bn)) * (0.05 + 0.4 * skin);
         col = mix(col, foam, smoothstep(1.0, 0.85, r));
       }
@@ -338,7 +338,8 @@ void main() {
   vec2 uv = iA.xy * 0.5 + 0.5;
   float T = thick(uv);
   vec4 tr = textureLod(tTrail, uv, 0.0);
-  float h = iA.z * (1.0 - 1.25 * smoothstep(0.02, 0.5, T));
+  // Slime presses the moss down, and so does the front where two kinds fight.
+  float h = iA.z * (1.0 - 1.25 * max(smoothstep(0.02, 0.5, T), smoothstep(0.3, 0.9, tr.x) * (1.0 - oneKind(tr))));
   float c = cos(iA.w), s = sin(iA.w);
   float y = position.y;
   float bend = iB.y * y * y + (0.05 * sin(uTime * 0.7 + iA.x * 9.0 + iA.y * 7.0) + 0.5 * textureLod(tOsc, uv, 0.0).z) * y;

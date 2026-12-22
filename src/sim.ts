@@ -209,7 +209,8 @@ void main() {
     + unlike(a, b) + 0.0035 * uBlight[bin] + 0.0006 * uDay * texture(tLight, uv).r;
   cost *= 1.08 * UPKEEP[kind];
   if (asleep) cost *= 0.06;
-  float hurt = 0.008 * stranger / (1.0 + 0.3 * stranger) * (0.3 + theirs) * (1.2 - 0.5 * b.y);
+  // Whoever is outnumbered at a spot falls first, so that fronts stay sharp, and move.
+  float hurt = (0.006 + 0.020 * smoothstep(0.75, 0.1, k)) * stranger / (1.0 + 0.3 * stranger) * (0.3 + theirs) * (1.2 - 0.5 * b.y);
   float prey = 0.0075 * stranger / (1.0 + 0.3 * stranger) * b.y;
   // Warmth itself feeds a little and wears out more, so that generations follow each other faster there.
   energy += rate * (eat + prey - cost - hurt) + 0.014 * warm;

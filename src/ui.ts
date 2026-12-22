@@ -100,6 +100,7 @@ export class Panel {
 
   mark(places: Place[], span: number): void {
     for (const t of this.tags) t.until = 0;
+    const until = performance.now() + span;
     for (const place of places) {
       const element = document.createElement('span');
       const name = document.createElement('em');
@@ -107,27 +108,26 @@ export class Panel {
       element.append(name);
       element.style.color = css((place.genus / 8) * TAU);
       this.tagLayer.append(element);
-      this.tags.push({ element, place, until: performance.now() + span });
+      this.tags.push({ element, place, until });
     }
   }
 
   /** Keeps the names above their places while the view turns. */
   follow(screen: Screen): void {
     const now = performance.now();
-    let last: [number, number] | null = null;
-    for (const t of this.tags) {
-      const at = screen(t.place.x, t.place.z);
+    const spots = this.tags.map((t) => screen(t.place.x, t.place.z));
+    this.tags.forEach((t, i) => {
+      const at = spots[i]!;
       const seen = at !== null && at[0] > 20 && at[0] < innerWidth - 20 && at[1] > 90 && at[1] < innerHeight - 20;
       t.element.classList.toggle('on', seen && now < t.until);
       if (at !== null) {
-        // Two names about one place stand side by side.
-        const crowded = last !== null && Math.abs(at[0] - last[0]) < 130 && Math.abs(at[1] - last[1]) < 34;
-        t.element.style.setProperty('--stem', crowded ? '6.4rem' : '4rem');
+        // Of two names close together, the one on the left reaches out to the left.
+        const other = spots.find((o, k) => k !== i && o !== null && this.tags[k]!.until === t.until && Math.abs(o[0] - at[0]) < 170 && Math.abs(o[1] - at[1]) < 60);
+        t.element.classList.toggle('left', other != null && (at[0] < other[0] || (at[0] === other[0] && i === 0)));
         t.element.style.transform = `translate(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px)`;
-        last = at;
       }
       if (now > t.until + 1200) t.element.remove();
-    }
+    });
     this.tags = this.tags.filter((t) => now <= t.until + 1200);
   }
 

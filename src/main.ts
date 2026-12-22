@@ -327,6 +327,11 @@ const start = (): void => {
     spot.set(x, terrain.height(x, z) + 0.01, z).project(camera);
     return spot.z > 1 ? null : [((spot.x + 1) / 2) * innerWidth, ((1 - spot.y) / 2) * innerHeight];
   };
+  // In view, and not under the texts at the edges or behind a fern.
+  life.inView = (x, z) => {
+    const at = onScreen(x, z);
+    return at !== null && at[0] > innerWidth * 0.12 && at[0] < innerWidth * 0.85 && at[1] > innerHeight * 0.24 && at[1] < innerHeight * 0.8 && !screened(x, z, view.far);
+  };
   let wind = 0;
   const draw = (dt: number): void => {
     wander(dt);
