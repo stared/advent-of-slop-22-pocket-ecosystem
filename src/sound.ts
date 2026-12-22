@@ -18,7 +18,6 @@ export class Sound {
   private chord = 0;
   private nextChord = 0;
   private nextDrip = 0;
-  private nextCricket = 0;
 
   toggle(): boolean {
     if (this.context === null) this.build();
@@ -99,10 +98,6 @@ export class Sound {
       if (this.nextDrip > 0) this.drip(t);
       this.nextDrip = t + 2.5 + Math.random() * 8;
     }
-    if (night > 0.6 && t > this.nextCricket) {
-      this.nextCricket = t + 0.9 + Math.random() * 1.6;
-      this.cricket(t, night);
-    }
     this.hum.frequency.setTargetAtTime(330 + 140 * Math.sin(phase) + 520 * haste, t, 0.3);
   }
 
@@ -129,11 +124,6 @@ export class Sound {
     const pan = Math.random() * 1.2 - 0.6;
     this.blip(t, f, f * 1.9, 0.09, 0.07, pan);
     if (Math.random() < 0.5) this.blip(t + 0.13, f * 1.25, f * 2.2, 0.07, 0.03, pan);
-  }
-
-  private cricket(t: number, night: number): void {
-    const pan = Math.random() < 0.5 ? -0.7 : 0.55;
-    for (let k = 0; k < 3; k++) this.blip(t + k * 0.055, 4300 + pan * 300, 4250 + pan * 300, 0.04, 0.02 * night, pan);
   }
 
   /** `tag` picks the note on a pentatonic scale, so that each strain has its own. */

@@ -1,4 +1,4 @@
-import { type Agent, BINS, GATHER, GRAZE, type Sim, DROP } from './sim';
+import { type Agent, BINS, GATHER, type Sim, DROP } from './sim';
 import { GENERA, type Genome, TAU, genus } from './strains';
 import { type Terrain, WATER } from './terrain';
 
@@ -12,7 +12,6 @@ export type Fruiting = {
   burst: boolean;
   heads: { x: number; y: number; z: number; size: number; turn: number; lean: number; delay: number }[];
 };
-export type Springtail = { x: number; z: number; y: number; heading: number; walk: number; hop: number; hx: number; hz: number; meal: number; cargo: Genome | null };
 export type Spore = { x: number; y: number; z: number; tx: number; tz: number; age: number; life: number; genome: Genome; fertile: boolean; seed: number; sown?: boolean };
 
 export const RIPE = 620;
@@ -54,7 +53,6 @@ const DRIFT: [keyof Genome, string, string][] = [
 
 export class Life {
   readonly fruitings: Fruiting[] = [];
-  readonly springtails: Springtail[] = [];
   readonly spores: Spore[] = [];
   readonly history: Float32Array[] = [];
   agents: Agent[] = [];
@@ -80,7 +78,7 @@ export class Life {
   private offered = -1;
   private leader = -1;
   // The opening is for looking.
-  private quiet = 190;
+  private quiet = 70;
   private hunting = false;
   private fast = false;
   private stride = 1;
@@ -92,10 +90,6 @@ export class Life {
       const genome = randomGenome((k / 8) * TAU * 3 + 0.02);
       this.sim.sow({ x, z, r: 0.05, chance: 0.0011, genome }, 12);
       this.bank.push(genome);
-    }
-    for (let k = 0; k < GRAZE - 1; k++) {
-      const [x, z] = this.land(Math.random() * TAU, between(0.1, 0.85));
-      this.springtails.push({ x, z, y: 0, heading: Math.random() * TAU, walk: Math.random() * 100, hop: 0, hx: x, hz: z, meal: 0, cargo: null });
     }
   }
 
@@ -260,11 +254,11 @@ export class Life {
     const [speed, aggression] = this.mean;
     if (!this.hunting && aggression > 0.42) {
       this.hunting = true;
-      return say('Hunters are winning. Look for thorns.', lead);
+      return say('Hunters are winning. Look for bumpy skin.', lead);
     }
     if (this.hunting && aggression < 0.28) {
       this.hunting = false;
-      return say('Peace pays again: with less to hunt, thorns are a waste.', lead);
+      return say('Peace pays again: with less to hunt, such skin is a waste.', lead);
     }
     if (!this.fast && speed > 0.75) {
       this.fast = true;
@@ -283,8 +277,6 @@ export class Life {
     const kind = genus(a.tag);
     const heads: Fruiting['heads'] = [];
     const count = HEADS[kind]!;
-    // Not under the snail.
-    if (Math.hypot(x - this.sim.snail.x, z - this.sim.snail.y) < 0.19) return;
     for (let k = 0; heads.length < count && k < count * 6; k++) {
       const r = 0.058 * Math.sqrt(Math.random());
       const an = Math.random() * TAU;
@@ -387,54 +379,5 @@ export class Life {
       const [x, z] = this.land();
       this.sim.drop[1 + Math.floor(Math.random() * (DROP - 1))]!.set(x, z, between(0.02, 0.05), 1.3);
     }
-    this.graze(dt, warmX, warmZ, warm);
-  }
-
-  private graze(dt: number, warmX: number, warmZ: number, warm: number): void {
-    // Springtails live on wall-clock time, or they would blur when time races.
-    const d = Math.min(dt, 2);
-    this.springtails.forEach((s, k) => {
-      if (s.hop > 0) {
-        s.hop = Math.max(0, s.hop - 0.035 * d);
-        s.x += (s.hx - s.x) * 0.09 * d;
-        s.z += (s.hz - s.z) * 0.09 * d;
-      } else {
-        s.walk += d;
-        const moving = s.meal <= 0 && Math.sin(s.walk * 0.03 + k) > -0.3;
-        if (s.meal > 0) s.meal -= d;
-        if (moving) {
-          s.heading += (Math.random() - 0.5) * 0.24 * d;
-          const nx = s.x + Math.cos(s.heading) * 0.0007 * d;
-          const nz = s.z + Math.sin(s.heading) * 0.0007 * d;
-          if (Math.max(Math.abs(nx), Math.abs(nz)) > 0.96 || this.terrain.isWater(nx, nz)) s.heading += 0.6;
-          else [s.x, s.z] = [nx, nz];
-        }
-        if (this.agents.length > 0 && Math.random() < 0.02 * d) {
-          const a = this.agents[Math.floor(Math.random() * this.agents.length)]!;
-          const l = Math.hypot(a.x - s.x, a.z - s.z);
-          if (l < 0.012 && s.meal <= 0) s.meal = 130;
-          else if (l < 0.3) s.heading += Math.sin(Math.atan2(a.z - s.z, a.x - s.x) - s.heading) * 0.7;
-        }
-        // They carry spores from ripe fruiting bodies on their bristles.
-        if (s.cargo === null) {
-          const f = this.fruitings.find((b) => b.age > RIPE && Math.hypot(b.x - s.x, b.z - s.z) < 0.06);
-          if (f !== undefined) s.cargo = f.genome;
-        } else if (Math.random() < 0.0012 * d) {
-          this.germinate(s.cargo, s.x, s.z, 90);
-          s.cargo = null;
-        }
-        const scare = Math.hypot(s.x - warmX, s.z - warmZ) < 0.05 && warm > 0.4;
-        if (Math.random() < (scare ? 0.12 : 0.0007) * d) {
-          const an = scare ? Math.atan2(s.z - warmZ, s.x - warmX) + between(-0.6, 0.6) : Math.random() * TAU;
-          const hx = s.x + Math.cos(an) * 0.17;
-          const hz = s.z + Math.sin(an) * 0.17;
-          if (Math.max(Math.abs(hx), Math.abs(hz)) < 0.95 && !this.terrain.isWater(hx, hz)) {
-            Object.assign(s, { hx, hz, hop: 1, heading: an, meal: 0 });
-          }
-        }
-      }
-      s.y = this.terrain.height(s.x, s.z) + 0.16 * Math.sin(Math.PI * s.hop) * (s.hop > 0 ? 1 : 0);
-      this.sim.graze[k]!.set(s.hop > 0 ? 9 : s.x, s.z, 0.013);
-    });
   }
 }

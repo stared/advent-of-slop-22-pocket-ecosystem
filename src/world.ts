@@ -3,7 +3,6 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { common, lighting } from './glsl';
 import { BURST, GONE, type Life, RIPE } from './life';
 import type { Sim } from './sim';
-import { Snail } from './snail';
 import { TAU, strainRgb } from './strains';
 import { type Terrain, WATER } from './terrain';
 
@@ -13,8 +12,13 @@ uniform sampler2D tTrail, tTraits, tEnv, tOsc, tSurface, tHabitat;
 uniform vec4 uMean, uSpread;
 float thick(vec2 uv) {
   float m = textureLod(tTrail, uv, 0.0).x;
-  // Steep at the edge and round on top, as a drop held by its own skin.
-  float body = pow(1.0 - exp(-1.0 * max(m - 0.16, 0.0)), 0.62);
+  if (m < 0.012) return 0.0;
+  // No margin is even: it advances in lobes, and the body swells and thins along its way.
+  vec2 p = uv * 2.0 - 1.0;
+  float lobes = vnoise(p * 34.0 + 1.6 * vnoise(p * 13.0)), fringe = vnoise(p * 105.0 + 9.0);
+  float body = pow(1.0 - exp(-max(m - 0.05 - 0.3 * lobes * lobes - 0.16 * fringe, 0.0)), 0.7) * (0.74 + 0.5 * vnoise(p * 21.0 + 40.0));
+  // Ahead of the margin spreads a thin film, frayed like a wet edge.
+  body = max(body, 0.13 * smoothstep(0.03, 0.3, m * (0.45 + 1.1 * lobes)));
   return body * (1.0 + 0.22 * textureLod(tOsc, uv, 0.0).x);
 }
 /** How a strain differs from the rest of the patch, 0..1 each: speed, aggression, appetite, reach. */
@@ -23,25 +27,31 @@ vec4 build(vec2 uv) {
   if (m < 0.02) return vec4(0.5);
   return clamp(0.5 + 0.3 * (textureLod(tTraits, uv, 0.0) / m - uMean) / uSpread, 0.0, 1.0);
 }
-/** Cones on a jittered grid: height at a point. */
-float thorns(vec2 p) {
+/** Papillae, soft and round, on a jittered grid: height at a point. */
+float papillae(vec2 p) {
   vec2 id = floor(p), f = p - id;
   float h = 0.0;
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
     vec2 q = vec2(i, j), r = vec2(hash21(id + q), hash21(id + q + 31.0));
     float d = length(q + 0.15 + 0.7 * r - f);
-    h = max(h, (0.55 + 0.45 * r.x) * pow(max(0.0, 1.0 - d * 1.25), 1.7));
+    h = max(h, (0.55 + 0.45 * r.x) * smoothstep(0.85, 0.0, d));
   }
   return h;
 }
-/** The body plan: hunters grow thorns, the slow and thrifty wrinkle, the ravenous swell. */
+/** The body plan: hunters grow papillae, the slow and thrifty wrinkle, the ravenous swell. */
 float bodyRelief(vec2 uv, vec4 b) {
   vec2 p = uv * 2.0 - 1.0;
   float T = thick(uv);
   float h = 0.0165 * T * (0.75 + 0.7 * b.z);
   float hunter = smoothstep(0.52, 0.85, b.y), slow = smoothstep(0.45, 0.15, b.x);
-  if (hunter > 0.0 && T > 0.05) h += 0.0125 * hunter * smoothstep(0.15, 0.7, T) * thorns(p * 62.0);
+  if (hunter > 0.0 && T > 0.05) h += 0.0065 * hunter * smoothstep(0.15, 0.7, T) * papillae(p * 62.0);
   if (slow > 0.0 && T > 0.05) h += 0.0034 * slow * smoothstep(0.1, 0.6, T) * (abs(vnoise(p * 75.0) - 0.5) + abs(vnoise(p * 130.0) - 0.5) * 0.5 - 0.3);
+  // Raised veins branch over every body.
+  if (T > 0.08) {
+    vec2 q = p * 46.0 + 1.8 * vec2(vnoise(p * 24.0), vnoise(p * 24.0 + 17.0));
+    float vein = 1.0 - abs(2.0 * vnoise(q) - 1.0);
+    h += 0.0036 * T * vein * vein * vein;
+  }
   return h;
 }
 float relief(vec2 uv, vec4 b) { return textureLod(tSurface, uv, 0.0).x + bodyRelief(uv, b); }
@@ -57,7 +67,7 @@ out vec3 vP;
 void main() {
   vP = vec3(position.x, 0.0, position.z);
   vec2 uv = position.xz * 0.5 + 0.5;
-  // Thorns and wrinkles are only modelled up close; further away the shading does it.
+  // Papillae and wrinkles are only modelled up close; further away the shading does it.
   vP.y = distance(uCam.xz, vP.xz) < 1.1 ? relief(uv, build(uv)) : textureLod(tSurface, uv, 0.0).x + 0.018 * thick(uv);
   gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0);
 }
@@ -153,6 +163,9 @@ void main() {
   vec3 hue = strainColor(atan(tr.z, tr.y));
   float pure = smoothstep(0.35, 0.85, length(tr.yz) / max(tr.x, 1e-4));
   hue = mix(vec3(0.09, 0.045, 0.03), hue, pure);
+  // Never one flat colour: pigment gathers in some places and thins out in others.
+  float pigment = vnoise(vP.xz * 17.0 + 3.0) * 0.6 + vnoise(vP.xz * 52.0) * 0.4;
+  hue = mix(hue * vec3(0.66, 0.56, 0.5), mix(hue, vec3(0.8, 0.72, 0.55), 0.16), smoothstep(0.2, 0.75, pigment));
   float energy = tr.x > 1e-3 ? clamp(tr.w / tr.x, 0.0, 1.5) : 0.5;
   hue = mix(mix(vec3(dot(hue, vec3(0.33))), hue, 0.62) * 0.8, hue, smoothstep(0.12, 0.6, energy));
 
@@ -188,8 +201,8 @@ void main() {
     vec2 i1 = close < 0.05 ? vec2(0.0) : inside(at + run + shift * depth * 0.25), i2 = close < 0.05 ? vec2(0.0) : inside(at * 0.83 + 5.0 + run * 0.6 + shift * depth * 0.75);
     vec3 deep = pow(hue, vec3(1.45));
     vec3 body = mix(hue, deep, 0.35 + 0.4 * T);
-    // Hunters darken towards the thorns; the fast show the threads they run along.
-    float tip = hunter > 0.0 ? thorns(vP.xz * 62.0) : 0.0;
+    // Hunters darken towards the papillae; the fast show the threads they run along.
+    float tip = hunter > 0.0 ? papillae(vP.xz * 62.0) : 0.0;
     if (crust > 0.01) {
       vec2 cp = at * 85.0, ci = floor(cp);
       float d1 = 9.0, d2 = 9.0;
@@ -217,18 +230,18 @@ void main() {
     gel += (hue * 0.5 + 0.3) * (i1.y + 0.5 * i2.y) * close * T * (sun * 0.22 + uSkyCol * 0.3);
     float f = 0.055 + 0.945 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
     gel = mix(gel, surroundings(reflect(-v, n)), f * mix(ao, 1.0, 0.3) * (1.0 - 0.6 * slow) * (1.0 - 0.8 * crust));
-    gel += (1.0 - 0.65 * slow) * (1.0 - 0.85 * crust) * sun * (ggx(n, v, uSunDir, 0.13) + 0.5 * ggx(n, v, uSunDir, 0.32));
+    gel += (1.0 - 0.65 * slow) * (1.0 - 0.85 * crust) * sun * (0.6 * ggx(n, v, uSunDir, 0.17) + 0.5 * ggx(n, v, uSunDir, 0.36));
     col = mix(dry, gel, cover);
   }
   col += hue * cover * os.z * 0.7;
   // Where strangers meet both sides die back, and the front froths: bubbles swell, crowd and burst.
-  float clash = smoothstep(0.03, 0.2, T) * smoothstep(0.93, 0.6, length(tr.yz) / max(tr.x, 1e-4)) * smoothstep(1.9, 0.9, away) * smoothstep(0.35, 0.65, tilt.y);
+  float clash = smoothstep(0.03, 0.2, T) * smoothstep(0.85, 0.5, length(tr.yz) / max(tr.x, 1e-4)) * smoothstep(1.9, 0.9, away) * smoothstep(0.35, 0.65, tilt.y);
   if (clash > 0.01) {
     for (int layer = 0; layer < 2; layer++) {
       vec2 cp = vP.xz * (layer == 0 ? 95.0 : 190.0) + float(layer) * 7.3, ci = floor(cp);
       for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
         vec2 c = ci + vec2(i, j);
-        float own = hash21(c + 5.0), beat = uTime * (0.25 + 0.35 * own) + own * 9.0, age = fract(beat);
+        float own = hash21(c + 5.0), beat = uTime * (0.05 + 0.08 * own) + own * 9.0, age = fract(beat);
         // Each burst, the next bubble comes up somewhere else.
         vec2 seat = 0.2 + 0.6 * vec2(hash21(c + floor(beat)), hash21(c + 41.0 + floor(beat)));
         float size = (0.16 + 0.42 * own) * sqrt(age) * clash * smoothstep(1.0, 0.96, age);
@@ -509,44 +522,6 @@ void main() {
 }
 `;
 
-const bugVertex = /* glsl */ `
-precision highp float;
-in vec3 position, normal;
-in float aTone;
-in vec4 iA; // position, heading
-in vec2 iB; // walk phase, moving
-uniform mat4 viewMatrix, projectionMatrix;
-out vec3 vP, vN;
-out float vT;
-void main() {
-  vec3 p = position;
-  float leg = smoothstep(0.005, 0.0, p.y) * step(0.002, abs(p.z));
-  p.x += leg * iB.y * 0.0022 * sin(iB.x * 0.7 + floor(position.x * 260.0) * 2.1 + sign(p.z) * 1.57);
-  p.y += 0.0007 * sin(iB.x * 0.5 + position.x * 300.0) * iB.y;
-  float c = cos(iA.w), s = sin(iA.w);
-  vP = iA.xyz + vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
-  vN = vec3(c * normal.x - s * normal.z, normal.y, s * normal.x + c * normal.z);
-  vT = aTone;
-  gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0);
-}
-`;
-const bugFragment = /* glsl */ `
-${common}
-${lighting}
-in vec3 vP, vN;
-in float vT;
-out vec4 o;
-void main() {
-  vec3 n = normalize(vN), v = normalize(uCam - vP);
-  // Scales give springtails a sheen that shifts with the angle.
-  vec3 alb = mix(vec3(0.17, 0.2, 0.31), vec3(0.5, 0.47, 0.46), vT);
-  float rim = 1.0 - max(dot(n, v), 0.0);
-  alb += (0.5 + 0.5 * cos(vec3(0.0, 1.6, 3.4) + 5.0 * rim)) * rim * 0.22;
-  float li = texture(tLight, vP.xz * 0.5 + 0.5).r;
-  o = vec4(alb * (uSunCol * li * max(dot(n, uSunDir), 0.0) + ambient(n) + warmth(vP, n, 0.4)) + (uSunCol * li * ggx(n, v, uSunDir, 0.35) + 0.08 * uSkyCol), 1.0);
-}
-`;
-
 const plantFragment = /* glsl */ `
 ${common}
 ${lighting}
@@ -649,30 +624,6 @@ const bodyGeometry = (kind: Kind): THREE.BufferGeometry => {
   return mergeGeometries(parts.map((p) => { p.deleteAttribute('uv'); return p; }))!;
 };
 
-const bugGeometry = (): THREE.BufferGeometry => {
-  const parts: THREE.BufferGeometry[] = [];
-  const ball = (x: number, y: number, r: number, sx: number, tone: number): void => {
-    parts.push(tag(new THREE.SphereGeometry(r, 10, 7).scale(sx, 0.9, 1).translate(x, y, 0), 'aTone', tone));
-  };
-  ball(-0.0085, 0.0058, 0.0036, 1.3, 0);
-  ball(-0.004, 0.0063, 0.0042, 1.1, 0.35);
-  ball(0.001, 0.0062, 0.0041, 1.1, 0);
-  ball(0.0055, 0.0058, 0.0035, 1.1, 0.35);
-  ball(0.0102, 0.0055, 0.0032, 1.05, 0.1);
-  const limb = (from: THREE.Vector3, to: THREE.Vector3, r: number): void => {
-    const d = to.clone().sub(from);
-    const g = new THREE.CylinderGeometry(r * 0.6, r, d.length(), 4, 1, true).translate(0, d.length() / 2, 0);
-    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()));
-    parts.push(tag(g.translate(from.x, from.y, from.z), 'aTone', 0.6));
-  };
-  for (const side of [-1, 1]) {
-    limb(new THREE.Vector3(0.012, 0.007, side * 0.0015), new THREE.Vector3(0.022, 0.0125, side * 0.0065), 0.0007);
-    for (const x of [-0.002, 0.002, 0.006]) limb(new THREE.Vector3(x, 0.005, side * 0.002), new THREE.Vector3(x * 1.4, 0, side * 0.0085), 0.0007);
-  }
-  limb(new THREE.Vector3(-0.012, 0.005, 0), new THREE.Vector3(-0.019, 0.002, 0), 0.0009);
-  return mergeGeometries(parts.map((p) => { p.deleteAttribute('uv'); return p; }))!;
-};
-
 /** A fern leaf: an arching stem, leaflets on both sides, and lobes on every leaflet. */
 const frond = (length: number, lift: number, turn: number, seed: number): THREE.BufferGeometry => {
   const v: number[] = [];
@@ -734,8 +685,6 @@ export class World {
   readonly scene = new THREE.Scene();
   readonly shared: Uniforms;
   private readonly bodies: { mesh: THREE.Mesh; a: THREE.InstancedBufferAttribute; b: THREE.InstancedBufferAttribute; c: THREE.InstancedBufferAttribute }[] = [];
-  readonly snail: Snail;
-  private readonly bugs: { mesh: THREE.Mesh; a: THREE.InstancedBufferAttribute; b: THREE.InstancedBufferAttribute };
   private readonly dust: THREE.Points;
   private readonly rain: THREE.Mesh;
   private readonly shafts: THREE.Mesh;
@@ -768,8 +717,6 @@ export class World {
     this.moss(Math.round(230000 * detail), add);
     this.plants(add);
     this.litter(add, detail);
-    this.snail = new Snail(this.shared, terrain);
-    this.scene.add(this.snail.mesh);
     KINDS.forEach((kind, k) => {
       const g = new THREE.InstancedBufferGeometry().copy(bodyGeometry(kind) as THREE.InstancedBufferGeometry);
       const at = (size: number, name: string): THREE.InstancedBufferAttribute => {
@@ -787,15 +734,6 @@ export class World {
       mesh.userData.size = KINDS[k]!.size;
       this.bodies.push({ mesh, a, b, c });
     });
-    {
-      const g = new THREE.InstancedBufferGeometry().copy(bugGeometry() as THREE.InstancedBufferGeometry);
-      const a = new THREE.InstancedBufferAttribute(new Float32Array(32 * 4), 4);
-      const b = new THREE.InstancedBufferAttribute(new Float32Array(32 * 2), 2);
-      g.setAttribute('iA', a);
-      g.setAttribute('iB', b);
-      g.instanceCount = 0;
-      this.bugs = { mesh: add(g, bugVertex, bugFragment, {}, { side: THREE.DoubleSide }), a, b };
-    }
     add(new THREE.PlaneGeometry(6, 6).rotateX(-Math.PI / 2).translate(0, WATER, 0), plainVertex, waterFragment, {}, {
       transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     });
@@ -1070,7 +1008,6 @@ export class World {
         if (shades < 1400) occ.setXYZ(shades++, h.x, h.z, size * 0.5 * grow * (1 - wither));
       }
     }
-    for (const r of [0.05, 0.035]) occ.setXYZ(shades++, this.snail.x, this.snail.z, r * 2.4);
     for (let k = shades; k < 1400; k++) occ.setXYZ(k, 9, 9, 0);
     occ.needsUpdate = true;
     this.bodies.forEach((body, k) => {
@@ -1078,13 +1015,6 @@ export class World {
       body.mesh.visible = count[k]! > 0;
       for (const attribute of [body.a, body.b, body.c]) attribute.needsUpdate = true;
     });
-
-    life.springtails.forEach((t, k) => {
-      this.bugs.a.setXYZW(k, t.x, t.y, t.z, t.heading);
-      this.bugs.b.setXY(k, t.walk, t.meal > 0 ? 0 : 1);
-    });
-    (this.bugs.mesh.geometry as THREE.InstancedBufferGeometry).instanceCount = life.springtails.length;
-    this.bugs.a.needsUpdate = this.bugs.b.needsUpdate = true;
 
     const p = this.dust.geometry.attributes.position as THREE.BufferAttribute;
     const c = this.dust.geometry.attributes.aC as THREE.BufferAttribute;
@@ -1102,16 +1032,6 @@ export class World {
       const r = 1.3 * Math.sqrt(((k * 7) % 70) / 70);
       p.setXYZ(n, Math.cos(a) * r, 0.1 + 0.5 * (0.5 + 0.5 * Math.sin(time * 0.06 + k * 1.7)) * 0.8, Math.sin(a) * r);
       c.setXYZW(n, 0.9, 0.85, 0.7, 0.22);
-      n++;
-    }
-    // Fireflies, each with its own rhythm.
-    const night = s.uNight!.value as number;
-    for (let k = 0; k < 14 && night > 0.55; k++) {
-      const x = 0.95 * Math.sin(time * 0.071 * (1 + (k % 4) * 0.21) + k * 2.3);
-      const z = 0.95 * Math.sin(time * 0.059 * (1 + (k % 3) * 0.27) + k * 4.1);
-      const beat = Math.max(0, Math.sin(time * (0.9 + (k % 5) * 0.13) + k * 1.9)) ** 5;
-      p.setXYZ(n, x, this.terrain.height(x, z) + 0.12 + 0.07 * Math.sin(time * 0.5 + k), z);
-      c.setXYZW(n, 14 * beat, 20 * beat, 3 * beat, (night - 0.55) * 2.2);
       n++;
     }
     this.dust.geometry.setDrawRange(0, n);

@@ -1,13 +1,13 @@
 /** Recognition tags are angles on a circle. Each of these eight stops is modelled on a genus of real slime moulds. */
 export const PALETTE: [number, number, number][] = [
-  [0.93, 0.7, 0.06], // Physarum, yellow
-  [0.88, 0.4, 0.08], // Leocarpus, orange
-  [0.7, 0.12, 0.1], // Arcyria, red
-  [0.88, 0.45, 0.47], // Lycogala, pink
-  [0.4, 0.22, 0.5], // Cribraria, purple
-  [0.14, 0.33, 0.6], // Diachea, iridescent blue
-  [0.84, 0.86, 0.76], // Ceratiomyxa, white
-  [0.55, 0.59, 0.16], // Trichia, olive
+  [0.86, 0.65, 0.15], // Physarum, yellow
+  [0.76, 0.41, 0.15], // Leocarpus, amber
+  [0.6, 0.19, 0.14], // Arcyria, brick red
+  [0.8, 0.49, 0.44], // Lycogala, salmon
+  [0.42, 0.28, 0.41], // Cribraria, plum
+  [0.28, 0.39, 0.5], // Diachea, slate blue
+  [0.85, 0.82, 0.7], // Ceratiomyxa, cream
+  [0.54, 0.54, 0.22], // Trichia, olive
 ];
 export const GENERA = ['Physarum', 'Leocarpus', 'Arcyria', 'Lycogala', 'Cribraria', 'Diachea', 'Ceratiomyxa', 'Trichia'];
 export const TAU = Math.PI * 2;

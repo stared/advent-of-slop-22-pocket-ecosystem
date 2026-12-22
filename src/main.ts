@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import './style.css';
 import { BURST, Life } from './life';
 import { Post } from './post';
-import { GRAZE, Sim } from './sim';
+import { Sim } from './sim';
 import { Sound } from './sound';
 import { Terrain } from './terrain';
 import { GENERA, genus } from './strains';
@@ -14,6 +14,9 @@ const params = new URLSearchParams(location.search);
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const small = Math.min(screen.width, screen.height) < 600 || matchMedia('(pointer: coarse)').matches;
 
+/** Steps of life in a second, and how many times faster they go while the pointer is held. */
+const PACE = 18;
+const RUSH = 6;
 const LOST = 'pocket-ecosystem-lost';
 const fail = (why = 'This needs WebGL 2 with float textures, which this browser does not offer. Try a recent Chrome, Firefox or Safari.'): void => {
   const note = document.createElement('p');
@@ -250,7 +253,6 @@ const start = (): void => {
   let owed = 0;
   let sinceSample = 0;
   let slow = 0;
-  let most = 8;
   /** The patch as it was when time began to race. */
   let before: ReturnType<typeof life.snapshot> | null = null;
   // A browser may cap the frame rate, to save the battery for one. Then drawing less would only blur.
@@ -268,7 +270,6 @@ const start = (): void => {
       }
       sim.step();
     }
-    life.update(steps, sim.warm.x, sim.warm.y, sim.warm.w);
     sinceSample += steps;
     if (sinceSample >= 24) {
       sinceSample = 0;
@@ -276,8 +277,7 @@ const start = (): void => {
         if (s === null) return;
         life.observe(s.agents, s.share);
         panel.draw(life);
-        if (over !== null && Math.hypot(over.x - world.snail.x, over.z - world.snail.z) < 0.07) panel.snail();
-        else if (over !== null) panel.point(life, over.x, over.z);
+        if (over !== null) panel.point(life, over.x, over.z);
       });
     }
   };
@@ -297,25 +297,24 @@ const start = (): void => {
     document.body.classList.toggle('watching', !held && !spaceHeld && clock - Math.max(lastTouch, lastMove) > 12 && opening === 0 && clock > 40);
     const alone = !calm && !turning && clock - lastTouch > 4 && (over === null || opening > 0);
     if (!alone) nextVisit = Math.max(nextVisit, clock + 20);
-    wandering += ((alone && (clock > nextVisit - 16 || opening > 0) ? 1 : 0) - wandering) * (1 - Math.exp(-dt * 2));
+    wandering += ((alone && (clock > nextVisit - 31 || opening > 0) ? 1 : 0) - wandering) * (1 - Math.exp(-dt * 2));
     if (!alone) return;
-    goal.turn += dt * 0.025;
+    goal.turn += dt * 0.012;
     if (clock < nextVisit) return;
-    nextVisit = clock + 17;
+    nextVisit = clock + 32;
     const sights = life.fruitings.filter((f) => f.age > 200 && f.age < BURST && Math.max(Math.abs(f.x), Math.abs(f.z)) < 0.65 && !screened(f.x, f.z, 1.1));
     const sight = goal.far > 1.7 ? sights[Math.floor(Math.random() * sights.length)] : undefined;
-    // Or a front between two strains, from above, or the snail.
+    // Or a front between two strains, from above.
     const other = goal.far > 1.7 ? Math.random() : 1;
     const front = other < 0.4 ? life.front() : null;
     if (front !== null && !screened(front.x, front.z, 0.35)) Object.assign(goal, { x: front.x, z: front.z, far: 0.42 + Math.random() * 0.15, tilt: 0.85 + Math.random() * 0.35 });
-    else if (other < 0.55 && !screened(world.snail.x, world.snail.z, 0.55)) Object.assign(goal, { x: world.snail.x, z: world.snail.z, far: 0.6, tilt: 0.4 });
     else if (sight === undefined) Object.assign(goal, { x: -0.08, z: 0.02, far: 1.95, tilt: 0.52 });
     else Object.assign(goal, { x: sight.x, z: sight.z, far: 0.8 + Math.random() * 0.4, tilt: 0.42 + Math.random() * 0.25 });
   };
 
   const draw = (dt: number): void => {
     wander(dt);
-    const ease = 1 - Math.exp(-dt * (5 - 4.55 * wandering));
+    const ease = 1 - Math.exp(-dt * (4 - 3.78 * wandering));
     for (const k of ['turn', 'tilt', 'far', 'x', 'z'] as const) view[k] += (goal[k] - view[k]) * ease;
     const portrait = Math.max(1, 1.12 / camera.aspect);
     const far = view.far * (1 + (portrait - 1) * 0.35);
@@ -336,11 +335,8 @@ const start = (): void => {
     post.fog.value.copy(world.shared.uFog!.value as THREE.Color);
     post.mist.value = far * 1.12;
     (world.shared.uCam!.value as THREE.Vector3).copy(camera.position);
-    const [mx, mz] = world.snail.mouth;
-    world.snail.update(dt, life, sim.warm.x, sim.warm.y, sim.warm.w);
-    sim.snail.set(world.snail.x, world.snail.z);
-    sim.graze[GRAZE - 1]!.set(world.snail.hide > 0.2 ? 9 : mx, mz, 0.022);
-    sim.drawSkin(Math.exp(-dt * (9 + 30 * haste)));
+    // The body follows the particles at its own unhurried pace.
+    sim.drawSkin(Math.exp(-dt * (2.6 + 5 * haste)));
     world.update(life, clock);
     sim.light(clock);
     post.render(world.scene, camera, clock);
@@ -358,8 +354,7 @@ const start = (): void => {
       limit = Math.max(0.021, idle.sort((a, b) => a - b)[4]! * 1.25);
       // Already as fast as the browser goes.
       if (mean < limit) return;
-      if (haste > 0.3 && most > 3) most--;
-      else if (scale > 0.55) {
+      if (scale > 0.55) {
         scale *= 0.85;
         resize();
       }
@@ -367,7 +362,7 @@ const start = (): void => {
     }
     const dt = Math.min(0.05, real);
     clock += dt;
-    // Keep it smooth: first fewer pixels, then fewer steps when racing.
+    // Keep it smooth with fewer pixels.
     // Longer gaps are a hidden tab. One long frame is a hitch, and it takes a few in a row to count.
     if (real < 2) {
       const blend = 1 - Math.exp(-Math.min(real, 0.25) * 1.5);
@@ -377,7 +372,7 @@ const start = (): void => {
     if (mean < limit * 0.6) limit = 0.021;
     if (slow > 0.6) {
       slow = 0;
-      if ((haste > 0.3 && most > 3) || (haste < 0.05 && scale > 0.55)) {
+      if (scale > 0.55) {
         probe = 11;
         idle = [];
       }
@@ -391,7 +386,7 @@ const start = (): void => {
       if (told !== null) panel.news(told.text, told.tag);
       before = null;
     }
-    haste += ((racing ? 1 : 0) - haste) * (1 - Math.exp(-dt * 2.2));
+    haste += ((racing ? 1 : 0) - haste) * (1 - Math.exp(-dt * 1.1));
     const heat = over === null ? 0 : held ? 1.6 : 0.75;
     sim.warm.w += (heat - sim.warm.w) * (1 - Math.exp(-dt * 4));
     if (over !== null) {
@@ -399,14 +394,17 @@ const start = (): void => {
       sim.warm.y = over.z;
       (world.shared.uWarmPos!.value as THREE.Vector3).copy(over);
     }
-    if (opening > 0) opening = Math.max(0, opening - dt / 14);
-    owed += dt * 60 * (1 + (most - 1) * Math.max(haste, opening > 0 ? 0.28 : 0));
-    const steps = Math.min(most * Math.round(limit / 0.021), Math.floor(owed));
+    if (opening > 0) opening = Math.max(0, opening - dt / 26);
+    const pace = PACE * (1 + (RUSH - 1) * Math.max(haste, opening > 0 ? 0.3 : 0));
+    owed += dt * pace;
+    const steps = Math.min(8, Math.floor(owed));
     owed = Math.min(1, owed - steps);
     if (steps > 0) advance(steps);
+    // Spores and fruiting bodies move with every frame, also between the steps.
+    life.update(dt * pace, sim.warm.x, sim.warm.y, sim.warm.w);
     weather(dt);
     shine();
-    sound.breathe(clock * 0.55, haste, world.shared.uNight!.value as number);
+    sound.breathe(clock * 0.35, haste, world.shared.uNight!.value as number);
     draw(dt);
   };
 
@@ -418,7 +416,7 @@ const start = (): void => {
     (['turn', 'tilt', 'far', 'x', 'z'] as const).forEach((k, i) => (view[k] = goal[k] = shot[i]!));
     lastTouch = 1e9;
   }
-  const age = Number(params.get('age') ?? 260);
+  const age = Number(params.get('age') ?? 700);
   // The opening: close to one young plasmodium, then slowly back while the first networks spread.
   let opening = shot === undefined && !params.has('age') ? 1 : 0;
   const grow = async (): Promise<void> => {
@@ -434,7 +432,7 @@ const start = (): void => {
       const first = life.agents.reduce((best, a) => (Math.hypot(a.x, a.z) < Math.hypot(best.x, best.z) ? a : best), life.agents[0]!);
       Object.assign(view, { x: first.x, z: first.z, far: 0.5, tilt: 0.5, turn: 0.05 });
       wandering = 1;
-      nextVisit = 30;
+      nextVisit = 50;
     }
     shine();
     panel.draw(life);
@@ -443,7 +441,7 @@ const start = (): void => {
     requestAnimationFrame(frame);
   };
   void grow();
-  if (params.has('debug')) Object.assign(window, { jar: { sound, sim, life, view, goal, world, post, renderer, terrain, screen: (x: number, z: number) => { const v = new THREE.Vector3(x, terrain.height(x, z), z).project(camera); return [((v.x + 1) / 2) * innerWidth, ((1 - v.y) / 2) * innerHeight]; }, stats: () => ({ scale, most, slow, limit, steps: sim.steps }) } });
+  if (params.has('debug')) Object.assign(window, { jar: { sound, sim, life, view, goal, world, post, renderer, terrain, screen: (x: number, z: number) => { const v = new THREE.Vector3(x, terrain.height(x, z), z).project(camera); return [((v.x + 1) / 2) * innerWidth, ((1 - v.y) / 2) * innerHeight]; }, stats: () => ({ scale, slow, limit, steps: sim.steps }) } });
 };
 
 try {

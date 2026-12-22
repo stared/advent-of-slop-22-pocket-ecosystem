@@ -5,7 +5,6 @@ import type { Terrain } from './terrain';
 
 export const GATHER = 12;
 export const SPAWN = 8;
-export const GRAZE = 14;
 export const DROP = 6;
 export const BINS = 16;
 /** Side of the square of agents that is read back to the CPU: a fair sample, since slots say nothing of place. */
@@ -31,7 +30,6 @@ uniform vec4 uGather[${GATHER}];     // xz, tag, radius
 uniform vec4 uSpawn[${SPAWN}];       // xz, radius, chance
 uniform vec4 uSpawnA[${SPAWN}];
 uniform vec4 uSpawnB[${SPAWN}];
-uniform vec3 uGraze[${GRAZE}];
 uniform float uBlight[${BINS}];
 
 // Dividing costs the same for the small as for the large, which favours waiting.
@@ -143,7 +141,7 @@ void main() {
   if (f0 < fl && f0 < fr) h += r.x < 0.5 ? ra : -ra;
   else if (fl > f0) h += ra;
   else if (fr > f0) h -= ra;
-  h += (r.y - 0.5) * 0.22;
+  h += (r.y - 0.5) * 0.26 + 0.16 * (vnoise(p * 11.0 + b.x) - 0.5);
 
   // Starving kin stream together to build a fruiting body.
   for (int k = 0; k < ${GATHER}; k++) {
@@ -187,7 +185,6 @@ void main() {
   energy = min(energy, 2.4);
   // Live fast, die young: early dividers wear out sooner.
   if (r.w < (0.00015 + 0.0005 * (1.0 - b.w) * (1.0 - b.w)) * rate + 0.020 * warm) energy = 0.0;
-  for (int g = 0; g < ${GRAZE}; g++) if (distance(p, uGraze[g].xy) < uGraze[g].z && r.y < 0.12) energy = 0.0;
 
   oS = vec4(q, mod(h, TAU), max(energy, 0.0));
   oA = a;
@@ -246,7 +243,6 @@ uniform float uSeedF, uDamp, uLean;
 uniform vec4 uWarm;
 uniform vec4 uPulse;
 uniform vec4 uDrop[${DROP}];
-uniform vec2 uSnail;
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   ivec2 top = textureSize(tTrail, 0) - 1;
@@ -281,7 +277,6 @@ void main() {
     litter += uDrop[k].w * exp(-d * d);
   }
   float slime = max(e.y * 0.9988, min(1.0, oTrail.x * 0.6));
-  slime = max(slime, 0.95 * smoothstep(0.016, 0.009, distance(pos, uSnail)));
   oEnv = vec4(clamp(food, 0.0, 1.6), slime, mix(e.z, en.z, 0.42) * 0.925 + d1.y, min(litter, 2.0));
 
   // Each patch of slime is an oscillator, faster where there is food, coupled to its neighbours.
@@ -384,10 +379,8 @@ export class Sim {
   readonly pulse = new THREE.Vector4(0, 0, 9, 0);
   readonly gather = pack(GATHER);
   readonly drop = pack(DROP);
-  readonly graze = Array.from({ length: GRAZE }, () => new THREE.Vector3(9, 9, 0));
   readonly blight: number[] = Array.from({ length: BINS }, () => 0);
   readonly occluders: THREE.Points;
-  readonly snail = new THREE.Vector2(9, 9);
   steps = 0;
 
   private readonly spawn = pack(SPAWN);
@@ -446,14 +439,14 @@ export class Sim {
       uXor: { value: new THREE.Vector2() }, uSeed: { value: 1 }, uTexel: { value: 2 / 1024 },
       uWarm: { value: this.warm }, uPulse: { value: this.pulse }, uDay: { value: 1 },
       uGather: { value: this.gather }, uSpawn: { value: this.spawn }, uSpawnA: { value: this.spawnA }, uSpawnB: { value: this.spawnB },
-      uGraze: { value: this.graze }, uBlight: { value: this.blight },
+      uBlight: { value: this.blight },
     });
     this.depositMaterial = make(depositFragment, {
       tS: { ...none }, tA: { ...none }, tB: { ...none }, tC: { ...none }, tEnv: { ...none }, tHabitat, uWarm: { value: this.warm }, uSide: { value: side },
     }, depositVertex, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor, transparent: true });
     this.fieldMaterial = make(fieldShader, {
       tTrail: { ...none }, tEnv: { ...none }, tOsc: { ...none }, tTrait: { ...none }, tD0: { value: this.deposit.textures[0] }, tD1: { value: this.deposit.textures[1] }, tD2: { value: this.deposit.textures[2] },
-      tHabitat, uSeedF: { value: Math.random() * 100 }, uDamp: { value: 0 }, uLean: { value: 1 }, uSnail: { value: this.snail }, uWarm: { value: this.warm }, uPulse: { value: this.pulse }, uDrop: { value: this.drop },
+      tHabitat, uSeedF: { value: Math.random() * 100 }, uDamp: { value: 0 }, uLean: { value: 1 }, uWarm: { value: this.warm }, uPulse: { value: this.pulse }, uDrop: { value: this.drop },
     });
     this.skinMaterial = make(skinShader, { tFrom: { ...none }, tTrait: { ...none }, tLastTrait: { ...none }, tEnv: { ...none }, tLast: { ...none }, uDir: { value: new THREE.Vector2() }, uKeep: { value: 0 } });
     this.lightMaterial = make(lightShader, { tSurface, tOcc: { value: this.occTarget.texture }, uSunDir: { value: sunDir }, uTime: { value: 0 } });

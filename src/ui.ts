@@ -103,10 +103,6 @@ export class Panel {
     );
   }
 
-  snail(): void {
-    this.say('Garden snail', null, 'It grazes on slime and leaves a wet trail that slime avoids. It draws in when touched.');
-  }
-
   /** What is under the pointer: a fruiting body, else the slime. */
   point(life: Life, x: number, z: number): void {
     const f = life.fruitings.find((b) => Math.hypot(b.x - x, b.z - z) < 0.06 && b.age > 150);
