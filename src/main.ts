@@ -254,6 +254,7 @@ const start = (): void => {
     world.shared.uRain!.value = rain * 0.9;
     world.shared.uDamp!.value = sim.damp = damp;
     sound.rain(rain);
+    life.rain = rain;
   };
 
   let clock = 0;

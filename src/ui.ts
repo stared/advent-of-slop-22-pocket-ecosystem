@@ -123,7 +123,7 @@ export class Panel {
       if (at !== null) {
         // Of two names close together, the one on the left reaches out to the left.
         const other = spots.find((o, k) => k !== i && o !== null && this.tags[k]!.until === t.until && Math.abs(o[0] - at[0]) < 170 && Math.abs(o[1] - at[1]) < 60);
-        t.element.classList.toggle('left', other != null && (at[0] < other[0] || (at[0] === other[0] && i === 0)));
+        t.element.classList.toggle('left', at[0] > innerWidth - 260 && innerWidth > 640 ? true : other != null && (at[0] < other[0] || (at[0] === other[0] && i === 0)));
         t.element.style.transform = `translate(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px)`;
       }
       if (now > t.until + 1200) t.element.remove();

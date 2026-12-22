@@ -84,6 +84,11 @@ export class Life {
   // The opening is for looking.
   private quiet = performance.now() + 32_000;
   private nextSplit = 12;
+  private nextRunner = 8;
+  /** Single veins on their way to new ground. */
+  private runners: { x: number; z: number; tx: number; tz: number; heading: number; laid: number; genome: Genome; genus: number }[] = [];
+  /** How hard it rains, 0..1. */
+  rain = 0;
   private stride = 1;
 
   constructor(private readonly sim: Sim, private readonly terrain: Terrain) {
@@ -227,6 +232,11 @@ export class Life {
         break;
       }
     }
+    if (--this.nextRunner < 0) {
+      this.nextRunner = between(14, 26);
+      this.run(0);
+    }
+    if (this.rain > 0.5 && Math.random() < 0.12 && this.spores.length < 600) this.shed(6);
     if (--this.nextSplit < 0) {
       this.nextSplit = between(16, 30);
       const k = Math.random() < 0.65 ? 3 : 1;
@@ -318,8 +328,48 @@ export class Life {
   split(k: number): Place | null {
     const at = this.colony(k, this.inView) ?? this.colony(k);
     if (at === null || this.gathers.length > GATHER - 2) return null;
+    // A small one would not live through it.
+    if (this.agents.filter((a) => genus(a.tag) === k && Math.hypot(a.x - at.x, a.z - at.z) < 0.08).length < 14) return null;
     const an = Math.random() * TAU;
     for (const side of [1, -1]) this.gathers.push({ x: at.x + side * 0.1 * Math.cos(an), z: at.z + side * 0.1 * Math.sin(an), tag: (k / 8) * TAU, left: 190, apart: true });
+    return at;
+  }
+
+  /** A colony sends a single vein to ground where there is no slime. */
+  run(k: number): Place | null {
+    const at = this.colony(k, this.inView) ?? this.colony(k);
+    if (at === null || this.held[k]! < 0.02) return null;
+    const parent = this.agents.find((a) => a.x === at.x && a.z === at.z)!;
+    let free: [number, number] | null = null;
+    let fewest = 14;
+    for (let tries = 0; tries < 16; tries++) {
+      const an = Math.random() * TAU;
+      const far = between(0.26, 0.42);
+      const [x, z] = [at.x + Math.cos(an) * far, at.z + Math.sin(an) * far];
+      if (Math.max(Math.abs(x), Math.abs(z)) > 0.93 || this.terrain.isWater(x, z) || this.terrain.isWater((x + at.x) / 2, (z + at.z) / 2)) continue;
+      const crowd = this.agents.reduce((c, a) => c + (Math.hypot(a.x - x, a.z - z) < 0.1 ? 1 : 0), 0);
+      if (crowd < fewest) [fewest, free] = [crowd, [x, z]];
+    }
+    if (free === null) return null;
+    const runner = { genus: k, x: at.x, z: at.z, tx: free[0], tz: free[1], heading: Math.atan2(free[1] - at.z, free[0] - at.x) + between(-0.7, 0.7), laid: 0, genome: { ...parent } };
+    this.runners.push(runner);
+    if (performance.now() > this.quiet) this.tell(`${NAMES[k]} sends out a single vein to look for new ground. Follow its tip.`, [runner]);
+    return at;
+  }
+
+  /** Spores straight from a living body, without fruit or mating. */
+  shed(k: number): Place | null {
+    const at = this.colony(k, this.inView) ?? this.colony(k);
+    if (at === null) return null;
+    const body = this.agents.filter((a) => genus(a.tag) === k && Math.hypot(a.x - at.x, a.z - at.z) < 0.16);
+    for (let n = 0; n < 36; n++) {
+      const a = body[Math.floor(Math.random() * body.length)]!;
+      const an = Math.random() * TAU;
+      const r = between(0.1, 0.4);
+      const [tx, tz] = [Math.min(0.95, Math.max(-0.95, a.x + Math.cos(an) * r)), Math.min(0.95, Math.max(-0.95, a.z + Math.sin(an) * r))];
+      this.spores.push({ x: a.x, z: a.z, y: this.terrain.height(a.x, a.z) + 0.015, tx, tz, age: -n * 2, life: between(150, 300), genome: { ...a }, fertile: n < 2 && !this.terrain.isWater(tx, tz), seed: Math.random() * 99 });
+    }
+    if (performance.now() > this.quiet) this.tell(`${NAMES[k]} sheds spores into the rain, straight from its living body.`, [at]);
     return at;
   }
 
@@ -435,6 +485,23 @@ export class Life {
     dt = all * flow(warmX, warmZ);
     // Bacteria thrive in the warmth, and slime comes for them.
     if (warm > 0.2 && Math.random() < 0.12 * dt) this.sim.drop[0]!.set(warmX, warmZ, 0.05, 0.09 * warm);
+
+    this.runners = this.runners.filter((r) => {
+      const own = all * flow(r.x, r.z);
+      const want = Math.atan2(r.tz - r.z, r.tx - r.x);
+      r.heading += Math.sin(want - r.heading) * 0.03 * own + (Math.random() - 0.5) * 0.12 * Math.sqrt(own);
+      r.x += Math.cos(r.heading) * 0.0021 * own;
+      r.z += Math.sin(r.heading) * 0.0021 * own;
+      r.laid += own;
+      const there = Math.hypot(r.tx - r.x, r.tz - r.z) < 0.03;
+      if (r.laid > 5 || there) {
+        r.laid = 0;
+        // At its end it finds something to eat, and settles.
+        this.germinate(r.genome, r.x, r.z, there ? 400 : 90);
+        if (there) this.sim.drop[1 + Math.floor(Math.random() * (DROP - 1))]!.set(r.x, r.z, 0.05, 0.6);
+      }
+      return !there && !this.terrain.isWater(r.x, r.z);
+    });
 
     this.nextDrop -= all * flow(9, 9);
     if (this.nextDrop < 0) {

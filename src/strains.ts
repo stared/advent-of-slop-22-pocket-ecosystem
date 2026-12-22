@@ -13,13 +13,13 @@ export const GENERA = ['Physarum', 'Leocarpus', 'Arcyria', 'Lycogala', 'Cribrari
 /** What everyone calls them here: a colour and a form, so that a name is enough to find one. */
 export const NAMES = ['Yellow net', 'Amber fan', 'Red lace', 'Pink cushion', 'Purple thread', 'Blue coil', 'Cream coral', 'Olive fold'];
 export const HABITS = [
-  'Spreads as a net of veins.',
+  'Spreads as a net, and sends single veins to new ground.',
   'Advances as one broad sheet, in surges.',
   'Knits a fine mesh over whatever it feeds on.',
   'Sits in round cushions. A big colony pinches in two.',
   'Sends out many fine threads, the fastest here.',
   'Winds into curves, with beads of flow running along.',
-  'Branches like coral, away from where it has been.',
+  'Branches like coral. In rain it sheds spores from its living body.',
   'Lies in thick folds. When hungry, it falls asleep until food returns.',
 ];
 export const TAU = Math.PI * 2;
